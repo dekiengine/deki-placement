@@ -1,0 +1,27 @@
+{
+  "id": "deki-scatter",
+  "displayName": "Scatter",
+  "minEngine": "0.40.0",
+  "tags": [
+    "transform_3d"
+  ],
+  "buildDefine": "DEKI_PACKAGE_SCATTER",
+  "requires": [
+    "deki-rendering",
+    "deki-2d",
+    "deki-3d",
+    "deki-terrain"
+  ],
+  "features": [
+    {
+      "id": "scatter",
+      "displayName": "Scatter",
+      "buildDefine": "DEKI_FEATURE_SCATTER",
+      "defaultEnabled": true,
+      "componentTypes": [
+        "ScatterComponent"
+      ]
+    }
+  ],
+  "dependencies": {}
+}
