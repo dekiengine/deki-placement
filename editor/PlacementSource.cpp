@@ -1,6 +1,6 @@
 #ifdef DEKI_EDITOR
 
-#include "ScatterSource.h"
+#include "PlacementSource.h"
 
 #include "deki-3d/editor/MeshSimplify.h"
 
@@ -8,11 +8,114 @@
 #include <cmath>
 #include <cstring>
 
-namespace DekiScatter
+namespace DekiPlacement
 {
 
 namespace
 {
+
+/// How far `p` is from triangle `a` `b` `c` (Ericson, Real-Time Collision
+/// Detection 5.1.5).
+float DistanceToTriangle(const float* p, const float* a, const float* b, const float* c)
+{
+    const auto sub = [](const float* x, const float* y, float* out)
+    {
+        out[0] = x[0] - y[0];
+        out[1] = x[1] - y[1];
+        out[2] = x[2] - y[2];
+    };
+    const auto dot = [](const float* x, const float* y) { return x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; };
+    float ab[3], ac[3], ap[3], bp[3], cp[3];
+    sub(b, a, ab);
+    sub(c, a, ac);
+    sub(p, a, ap);
+    float closest[3];
+    const auto at = [&](float v, float w)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            closest[i] = a[i] + ab[i] * v + ac[i] * w;
+        }
+    };
+    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0.0f && d2 <= 0.0f)
+    {
+        at(0.0f, 0.0f);
+    }
+    else
+    {
+        sub(p, b, bp);
+        const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+        sub(p, c, cp);
+        const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+        const float vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+        if (d3 >= 0.0f && d4 <= d3)
+        {
+            at(1.0f, 0.0f);
+        }
+        else if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f)
+        {
+            at(d1 / (d1 - d3), 0.0f);
+        }
+        else if (d6 >= 0.0f && d5 <= d6)
+        {
+            at(0.0f, 1.0f);
+        }
+        else if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f)
+        {
+            at(0.0f, d2 / (d2 - d6));
+        }
+        else if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f)
+        {
+            const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+            at(1.0f - w, w);
+        }
+        else
+        {
+            const float denom = 1.0f / (va + vb + vc);
+            at(vb * denom, vc * denom);
+        }
+    }
+    float off[3];
+    sub(p, closest, off);
+    return std::sqrt(dot(off, off));
+}
+
+/// How far a cheaper level strays from the whole model: the farthest any
+/// corner of the whole model's triangles lies from the level's surface.
+float LevelError(const std::vector<float>& positions, const std::vector<Deki3D::SimplifyTriangle>& whole,
+                 const std::vector<Deki3D::SimplifyTriangle>& level)
+{
+    std::vector<uint8_t> used(positions.size() / 3, 0);
+    for (const Deki3D::SimplifyTriangle& triangle : whole)
+    {
+        for (uint32_t v : triangle.v)
+        {
+            used[v] = 1;
+        }
+    }
+    float worst = 0.0f;
+    for (size_t v = 0; v < used.size(); ++v)
+    {
+        if (!used[v])
+        {
+            continue;
+        }
+        float nearest = 1e30f;
+        for (const Deki3D::SimplifyTriangle& triangle : level)
+        {
+            nearest = std::min(nearest, DistanceToTriangle(&positions[v * 3], &positions[triangle.v[0] * 3],
+                                                           &positions[triangle.v[1] * 3],
+                                                           &positions[triangle.v[2] * 3]));
+            if (nearest <= worst)
+            {
+                break;  // no farther than one already found
+            }
+        }
+        worst = std::max(worst, nearest);
+    }
+    return worst;
+}
 
 // A cheaper level's share of the model's triangles, and the most a level may
 // keep of the one before it to be worth its indices.
@@ -37,11 +140,17 @@ struct SourceKind
     float sink = 0.0f;
     uint8_t randomTurn = 0;
     uint8_t padding[3] = {};
+    char farModel[kGuidChars] = {};  // version 2 on
+    char midModel[kGuidChars] = {};  // version 3 on
 };
+// Version 1's kind: the same without the far and mid models; version 2's
+// without the mid.
+constexpr size_t kSourceKindV1 = sizeof(SourceKind) - 2 * kGuidChars;
+constexpr size_t kSourceKindV2 = sizeof(SourceKind) - kGuidChars;
 
 }  // namespace
 
-int ScatterSource::FindKind(const std::string& model) const
+int PlacementSource::FindKind(const std::string& model) const
 {
     for (size_t k = 0; k < kinds.size(); ++k)
     {
@@ -53,7 +162,7 @@ int ScatterSource::FindKind(const std::string& model) const
     return -1;
 }
 
-int ScatterSource::AddKind(const std::string& model)
+int PlacementSource::AddKind(const std::string& model)
 {
     const int found = FindKind(model);
     if (found >= 0)
@@ -65,21 +174,21 @@ int ScatterSource::AddKind(const std::string& model)
     {
         return -1;
     }
-    ScatterSourceKind kind;
+    PlacementSourceKind kind;
     kind.model = model;
     kinds.push_back(kind);
     return static_cast<int>(kinds.size()) - 1;
 }
 
-void ScatterSource::RemoveKind(int kind)
+void PlacementSource::RemoveKind(int kind)
 {
     if (kind < 0 || kind >= static_cast<int>(kinds.size()))
     {
         return;
     }
     kinds.erase(kinds.begin() + kind);
-    std::erase_if(placements, [&](const ScatterPlacement& p) { return p.kind == kind; });
-    for (ScatterPlacement& p : placements)
+    std::erase_if(placements, [&](const PlacedObject& p) { return p.kind == kind; });
+    for (PlacedObject& p : placements)
     {
         if (p.kind > kind)
         {
@@ -88,20 +197,22 @@ void ScatterSource::RemoveKind(int kind)
     }
 }
 
-bool ScatterSource::Valid() const
+bool PlacementSource::Valid() const
 {
     if (kinds.size() > static_cast<size_t>(kMaxKinds))
     {
         return false;
     }
-    for (const ScatterSourceKind& kind : kinds)
+    for (const PlacementSourceKind& kind : kinds)
     {
-        if (kind.model.size() >= static_cast<size_t>(kGuidChars))
+        if (kind.model.size() >= static_cast<size_t>(kGuidChars) ||
+            kind.farModel.size() >= static_cast<size_t>(kGuidChars) ||
+            kind.midModel.size() >= static_cast<size_t>(kGuidChars))
         {
             return false;
         }
     }
-    for (const ScatterPlacement& p : placements)
+    for (const PlacedObject& p : placements)
     {
         if (p.kind >= kinds.size())
         {
@@ -111,7 +222,7 @@ bool ScatterSource::Valid() const
     return true;
 }
 
-bool EncodeScatterSource(const ScatterSource& source, std::vector<uint8_t>& out)
+bool EncodePlacementSource(const PlacementSource& source, std::vector<uint8_t>& out)
 {
     if (!source.Valid())
     {
@@ -119,15 +230,15 @@ bool EncodeScatterSource(const ScatterSource& source, std::vector<uint8_t>& out)
     }
     SourceHeader header;
     std::memcpy(header.magic, "DSCS", 4);
-    header.version = kScatterSourceVersion;
+    header.version = kPlacementSourceVersion;
     header.kindCount = static_cast<uint32_t>(source.kinds.size());
     header.placementCount = static_cast<uint32_t>(source.placements.size());
     out.resize(sizeof(header) + source.kinds.size() * sizeof(SourceKind) +
-               source.placements.size() * sizeof(ScatterPlacement));
+               source.placements.size() * sizeof(PlacedObject));
     uint8_t* at = out.data();
     std::memcpy(at, &header, sizeof(header));
     at += sizeof(header);
-    for (const ScatterSourceKind& kind : source.kinds)
+    for (const PlacementSourceKind& kind : source.kinds)
     {
         SourceKind record;
         std::memcpy(record.model, kind.model.data(), kind.model.size());
@@ -137,19 +248,21 @@ bool EncodeScatterSource(const ScatterSource& source, std::vector<uint8_t>& out)
         record.lean = kind.lean;
         record.sink = kind.sink;
         record.randomTurn = kind.randomTurn ? 1 : 0;
+        std::memcpy(record.farModel, kind.farModel.data(), kind.farModel.size());
+        std::memcpy(record.midModel, kind.midModel.data(), kind.midModel.size());
         std::memcpy(at, &record, sizeof(record));
         at += sizeof(record);
     }
     if (!source.placements.empty())
     {
-        std::memcpy(at, source.placements.data(), source.placements.size() * sizeof(ScatterPlacement));
+        std::memcpy(at, source.placements.data(), source.placements.size() * sizeof(PlacedObject));
     }
     return true;
 }
 
-bool DecodeScatterSource(const uint8_t* data, size_t size, ScatterSource& out, std::string& error)
+bool DecodePlacementSource(const uint8_t* data, size_t size, PlacementSource& out, std::string& error)
 {
-    out = ScatterSource{};
+    out = PlacementSource{};
     SourceHeader header;
     if (!data || size < sizeof(header))
     {
@@ -157,13 +270,16 @@ bool DecodeScatterSource(const uint8_t* data, size_t size, ScatterSource& out, s
         return false;
     }
     std::memcpy(&header, data, sizeof(header));
-    if (std::memcmp(header.magic, "DSCS", 4) != 0 || header.version != kScatterSourceVersion)
+    if (std::memcmp(header.magic, "DSCS", 4) != 0 || header.version < 1 || header.version > kPlacementSourceVersion)
     {
-        error = "not a scatter of this version";
+        error = "not a placement of this version";
         return false;
     }
-    const uint64_t bytes = sizeof(header) + static_cast<uint64_t>(header.kindCount) * sizeof(SourceKind) +
-                           static_cast<uint64_t>(header.placementCount) * sizeof(ScatterPlacement);
+    const size_t kindBytes = header.version == 1   ? kSourceKindV1
+                             : header.version == 2 ? kSourceKindV2
+                                                   : sizeof(SourceKind);
+    const uint64_t bytes = sizeof(header) + static_cast<uint64_t>(header.kindCount) * kindBytes +
+                           static_cast<uint64_t>(header.placementCount) * sizeof(PlacedObject);
     if (header.kindCount > static_cast<uint32_t>(kMaxKinds) || bytes != size)
     {
         error = "the file is not the size it says";
@@ -173,10 +289,12 @@ bool DecodeScatterSource(const uint8_t* data, size_t size, ScatterSource& out, s
     for (uint32_t k = 0; k < header.kindCount; ++k)
     {
         SourceKind record;
-        std::memcpy(&record, at, sizeof(record));
-        at += sizeof(record);
+        std::memcpy(&record, at, kindBytes);
+        at += kindBytes;
         record.model[kGuidChars - 1] = 0;
-        ScatterSourceKind kind;
+        record.farModel[kGuidChars - 1] = 0;
+        record.midModel[kGuidChars - 1] = 0;
+        PlacementSourceKind kind;
         kind.model = record.model;
         kind.sizeMin = record.sizeMin;
         kind.sizeMax = record.sizeMax;
@@ -184,23 +302,25 @@ bool DecodeScatterSource(const uint8_t* data, size_t size, ScatterSource& out, s
         kind.lean = record.lean;
         kind.sink = record.sink;
         kind.randomTurn = record.randomTurn != 0;
+        kind.farModel = record.farModel;
+        kind.midModel = record.midModel;
         out.kinds.push_back(kind);
     }
     out.placements.resize(header.placementCount);
     if (header.placementCount > 0)
     {
-        std::memcpy(out.placements.data(), at, static_cast<size_t>(header.placementCount) * sizeof(ScatterPlacement));
+        std::memcpy(out.placements.data(), at, static_cast<size_t>(header.placementCount) * sizeof(PlacedObject));
     }
     if (!out.Valid())
     {
-        out = ScatterSource{};
+        out = PlacementSource{};
         error = "an object is of a kind the file has not";
         return false;
     }
     return true;
 }
 
-float ScatterChance::Next()
+float PlacementChance::Next()
 {
     // xorshift32
     state ^= state << 13;
@@ -209,8 +329,8 @@ float ScatterChance::Next()
     return static_cast<float>(state & 0xFFFFFFu) / static_cast<float>(0xFFFFFF);
 }
 
-int PlaceInDisc(ScatterSource& source, int kind, float x, float z, float radius, int tries, float extent,
-                ScatterChance& chance)
+int PlaceInDisc(PlacementSource& source, int kind, float x, float z, float radius, int tries, float extent,
+                PlacementChance& chance)
 {
     if (kind < 0 || kind >= static_cast<int>(source.kinds.size()) || radius <= 0.0f)
     {
@@ -220,7 +340,7 @@ int PlaceInDisc(ScatterSource& source, int kind, float x, float z, float radius,
     {
         chance.state = 1;
     }
-    const ScatterSourceKind& laid = source.kinds[static_cast<size_t>(kind)];
+    const PlacementSourceKind& laid = source.kinds[static_cast<size_t>(kind)];
     const float half = extent * 0.5f;
     int placed = 0;
     for (int t = 0; t < tries; ++t)
@@ -228,7 +348,7 @@ int PlaceInDisc(ScatterSource& source, int kind, float x, float z, float radius,
         // Evenly over the disc.
         const float angle = chance.Next() * 6.2831853f;
         const float out = std::sqrt(chance.Next()) * radius;
-        ScatterPlacement p;
+        PlacedObject p;
         p.x = x + std::cos(angle) * out;
         p.z = z + std::sin(angle) * out;
         p.turn = laid.randomTurn ? chance.Next() * 6.2831853f : 0.0f;
@@ -239,7 +359,7 @@ int PlaceInDisc(ScatterSource& source, int kind, float x, float z, float radius,
             continue;
         }
         bool room = true;
-        for (const ScatterPlacement& other : source.placements)
+        for (const PlacedObject& other : source.placements)
         {
             // Two of a kind keep the kind's spacing; two kinds, half of each.
             const float least = (laid.spacing + source.kinds[other.kind].spacing) * 0.5f;
@@ -259,11 +379,11 @@ int PlaceInDisc(ScatterSource& source, int kind, float x, float z, float radius,
     return placed;
 }
 
-int RemoveInDisc(ScatterSource& source, float x, float z, float radius, int kind)
+int RemoveInDisc(PlacementSource& source, float x, float z, float radius, int kind)
 {
     const size_t before = source.placements.size();
     std::erase_if(source.placements,
-                  [&](const ScatterPlacement& p)
+                  [&](const PlacedObject& p)
                   {
                       const float dx = p.x - x, dz = p.z - z;
                       return (kind < 0 || p.kind == kind) && dx * dx + dz * dz <= radius * radius;
@@ -271,20 +391,24 @@ int RemoveInDisc(ScatterSource& source, float x, float z, float radius, int kind
     return static_cast<int>(before - source.placements.size());
 }
 
-bool BakeScatter(const ScatterSource& source, const ModelReader* models, ScatterAsset& out)
+bool BakePlacement(const PlacementSource& source, const ModelReader* models, PlacementAsset& out)
 {
     if (!source.Valid())
     {
         return false;
     }
-    std::vector<ScatterKind> kinds(source.kinds.size());
-    std::vector<ScatterRange> ranges;
+    std::vector<PlacementKind> kinds(source.kinds.size());
+    std::vector<PlacementRange> ranges;
     std::vector<uint32_t> indices;
     for (size_t k = 0; k < source.kinds.size(); ++k)
     {
-        const ScatterSourceKind& from = source.kinds[k];
-        ScatterKind& kind = kinds[k];
+        const PlacementSourceKind& from = source.kinds[k];
+        PlacementKind& kind = kinds[k];
         std::memcpy(kind.model, from.model.data(), from.model.size());
+        std::memcpy(kind.farModel, from.farModel.data(),
+                    std::min(from.farModel.size(), static_cast<size_t>(kGuidChars - 1)));
+        std::memcpy(kind.midModel, from.midModel.data(),
+                    std::min(from.midModel.size(), static_cast<size_t>(kGuidChars - 1)));
         kind.lean = from.lean;
         kind.sink = from.sink;
         ModelGeometry model;
@@ -297,7 +421,7 @@ bool BakeScatter(const ScatterSource& source, const ModelReader* models, Scatter
         triangles.reserve(model.indices.size() / 3);
         for (size_t s = 0; s < model.submeshes.size(); ++s)
         {
-            const ScatterRange& part = model.submeshes[s];
+            const PlacementRange& part = model.submeshes[s];
             for (uint32_t i = 0; i + 2 < part.indexCount; i += 3)
             {
                 Deki3D::SimplifyTriangle triangle;
@@ -310,6 +434,7 @@ bool BakeScatter(const ScatterSource& source, const ModelReader* models, Scatter
             }
         }
         const size_t whole = triangles.size();
+        const std::vector<Deki3D::SimplifyTriangle> wholeTriangles = triangles;
         const size_t rangesBefore = ranges.size();
         const size_t indicesBefore = indices.size();
         size_t before = whole;
@@ -320,6 +445,7 @@ bool BakeScatter(const ScatterSource& source, const ModelReader* models, Scatter
             if (level > 0 && static_cast<float>(triangles.size()) > static_cast<float>(before) * kWorthIt)
             {
                 // No cheaper than the level before: that one again.
+                kind.error[level] = kind.error[level - 1];
                 const size_t first = ranges.size() - model.submeshes.size();
                 for (size_t s = 0; s < model.submeshes.size(); ++s)
                 {
@@ -328,9 +454,10 @@ bool BakeScatter(const ScatterSource& source, const ModelReader* models, Scatter
                 continue;
             }
             before = triangles.size();
+            kind.error[level] = LevelError(model.positions, wholeTriangles, triangles);
             for (size_t s = 0; s < model.submeshes.size(); ++s)
             {
-                ScatterRange range;
+                PlacementRange range;
                 range.firstIndex = static_cast<uint32_t>(indices.size());
                 for (const Deki3D::SimplifyTriangle& triangle : triangles)
                 {
@@ -361,6 +488,6 @@ bool BakeScatter(const ScatterSource& source, const ModelReader* models, Scatter
                      static_cast<uint32_t>(ranges.size()), indices.data(), static_cast<uint32_t>(indices.size()));
 }
 
-}  // namespace DekiScatter
+}  // namespace DekiPlacement
 
 #endif  // DEKI_EDITOR

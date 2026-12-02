@@ -1,11 +1,11 @@
 {
-  "id": "deki-scatter",
-  "displayName": "Scatter",
+  "id": "deki-placement",
+  "displayName": "Placement",
   "minEngine": "0.40.0",
   "tags": [
     "transform_3d"
   ],
-  "buildDefine": "DEKI_PACKAGE_SCATTER",
+  "buildDefine": "DEKI_PACKAGE_PLACEMENT",
   "requires": [
     "deki-rendering",
     "deki-2d",
@@ -14,12 +14,12 @@
   ],
   "features": [
     {
-      "id": "scatter",
-      "displayName": "Scatter",
-      "buildDefine": "DEKI_FEATURE_SCATTER",
+      "id": "placement",
+      "displayName": "Placement",
+      "buildDefine": "DEKI_FEATURE_PLACEMENT",
       "defaultEnabled": true,
       "componentTypes": [
-        "ScatterComponent"
+        "PlacementComponent"
       ]
     }
   ],

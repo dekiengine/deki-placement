@@ -1,24 +1,24 @@
-// Scatters in the editor: the .scatter asset type and its bake, the Objects
-// brush in the Terrain's Brushes row, and the `scatter_*` tools.
+// Placements in the editor: the .placement asset type and its bake, the Objects
+// brush in the Terrain's Brushes row, and the `placement_*` tools.
 //
 // The brush is the Terrain's guest (deki-terrain's TerrainBrush.h): the
 // Terrain finds the ground under the mouse and tells the brush where each
 // dab lands. A dab lays objects of the chosen kind by chance in the brush's
 // ring, none nearer another than the kind's Spacing; with Shift it takes
-// objects out. While a stroke lasts the Scatter draws the objects as they
+// objects out. While a stroke lasts the Placement draws the objects as they
 // are laid; when it ends the file is saved and baked, the whole stroke one
 // step of Undo.
 //
-// A .scatter file is what is authored (ScatterSource.h). The editor bakes it
-// into what a game loads (ScatterAsset.h): into the asset cache for its own
+// A .placement file is what is authored (PlacementSource.h). The editor bakes it
+// into what a game loads (PlacementAsset.h): into the asset cache for its own
 // views, and per target when a build is exported. Its models are part of
 // what it is baked from, so importing one again bakes it again.
 #ifdef DEKI_EDITOR
 
-#include "ScatterSource.h"
+#include "PlacementSource.h"
 
-#include "../ScatterAsset.h"
-#include "../ScatterComponent.h"
+#include "../PlacementAsset.h"
+#include "../PlacementComponent.h"
 
 #include "deki-3d/MeshAsset.h"
 #include "deki-terrain/TerrainComponent.h"
@@ -61,19 +61,19 @@ namespace
 
 using json = nlohmann::json;
 namespace fs = std::filesystem;
-using namespace DekiScatter;
+using namespace DekiPlacement;
 
-class ScatterAssetType : public AssetTypeEditor
+class PlacementAssetType : public AssetTypeEditor
 {
 public:
-    const char* GetTypeName() const override { return ScatterAsset::kAssetTypeName; }
-    const char* GetDisplayName() const override { return TrMark("Scatter"); }
-    std::vector<std::string> GetExtensions() const override { return { ".scatter" }; }
+    const char* GetTypeName() const override { return PlacementAsset::kAssetTypeName; }
+    const char* GetDisplayName() const override { return TrMark("Placement"); }
+    std::vector<std::string> GetExtensions() const override { return { ".placement" }; }
 };
 
-REGISTER_EDITOR(ScatterAssetType)
+REGISTER_EDITOR(PlacementAssetType)
 
-bool ScatterReadBytes(const std::string& path, std::vector<uint8_t>& out)
+bool PlacementReadBytes(const std::string& path, std::vector<uint8_t>& out)
 {
     std::ifstream in(path, std::ios::binary);
     if (!in)
@@ -84,7 +84,7 @@ bool ScatterReadBytes(const std::string& path, std::vector<uint8_t>& out)
     return true;
 }
 
-bool ScatterWriteBytes(const std::string& path, const uint8_t* data, size_t size)
+bool PlacementWriteBytes(const std::string& path, const uint8_t* data, size_t size)
 {
     std::error_code ec;
     fs::create_directories(fs::path(path).parent_path(), ec);
@@ -93,15 +93,15 @@ bool ScatterWriteBytes(const std::string& path, const uint8_t* data, size_t size
     return static_cast<bool>(out);
 }
 
-bool LoadScatter(const std::string& absolutePath, ScatterSource& out, std::string& error)
+bool LoadPlacement(const std::string& absolutePath, PlacementSource& out, std::string& error)
 {
     std::vector<uint8_t> bytes;
-    if (!ScatterReadBytes(absolutePath, bytes))
+    if (!PlacementReadBytes(absolutePath, bytes))
     {
         error = "cannot read " + absolutePath;
         return false;
     }
-    return DecodeScatterSource(bytes.data(), bytes.size(), out, error);
+    return DecodePlacementSource(bytes.data(), bytes.size(), out, error);
 }
 
 /// A model as the editor compiled it, from the asset cache, for its cheaper
@@ -110,7 +110,7 @@ bool ReadModel(const std::string& projectPath, const std::string& guid, ModelGeo
 {
     std::vector<uint8_t> bytes;
     Deki3D::MeshAsset model;
-    if (guid.empty() || !ScatterReadBytes(GetCachePath(projectPath, guid), bytes) ||
+    if (guid.empty() || !PlacementReadBytes(GetCachePath(projectPath, guid), bytes) ||
         !model.LoadFromMemory(bytes.data(), bytes.size()))
     {
         return false;
@@ -130,28 +130,28 @@ bool ReadModel(const std::string& projectPath, const std::string& guid, ModelGeo
     out.submeshes.clear();
     for (uint16_t s = 0; s < mesh.submeshCount; ++s)
     {
-        out.submeshes.push_back(ScatterRange{ mesh.submeshes[s].firstIndex, mesh.submeshes[s].indexCount });
+        out.submeshes.push_back(PlacementRange{ mesh.submeshes[s].firstIndex, mesh.submeshes[s].indexCount });
     }
     return true;
 }
 
-/// Bakes the .scatter at `sourcePath` into what a game loads, at `outPath`.
-bool BakeScatterFile(const std::string& sourcePath, const std::string& projectPath, const std::string& outPath,
+/// Bakes the .placement at `sourcePath` into what a game loads, at `outPath`.
+bool BakePlacementFile(const std::string& sourcePath, const std::string& projectPath, const std::string& outPath,
                      std::string& error)
 {
-    ScatterSource source;
-    if (!LoadScatter(sourcePath, source, error))
+    PlacementSource source;
+    if (!LoadPlacement(sourcePath, source, error))
     {
         return false;
     }
     const ModelReader models = [&](const std::string& guid, ModelGeometry& out)
     { return ReadModel(projectPath, guid, out); };
-    ScatterAsset baked;
+    PlacementAsset baked;
     Deki::Buffer<uint8_t> bytes;
-    if (!BakeScatter(source, &models, baked) || !baked.Encode(bytes) ||
-        !ScatterWriteBytes(outPath, bytes.Data(), bytes.Count()))
+    if (!BakePlacement(source, &models, baked) || !baked.Encode(bytes) ||
+        !PlacementWriteBytes(outPath, bytes.Data(), bytes.Count()))
     {
-        error = "the scatter could not be baked";
+        error = "the placement could not be baked";
         return false;
     }
     return true;
@@ -159,13 +159,13 @@ bool BakeScatterFile(const std::string& sourcePath, const std::string& projectPa
 
 /// Saves `source` at `relative` in the project and has the editor bake it
 /// and show it again.
-bool SaveScatter(const std::string& projectPath, const std::string& relative, const ScatterSource& source)
+bool SavePlacement(const std::string& projectPath, const std::string& relative, const PlacementSource& source)
 {
     std::vector<uint8_t> bytes;
-    if (!EncodeScatterSource(source, bytes) ||
-        !ScatterWriteBytes((fs::path(projectPath) / relative).string(), bytes.data(), bytes.size()))
+    if (!EncodePlacementSource(source, bytes) ||
+        !PlacementWriteBytes((fs::path(projectPath) / relative).string(), bytes.data(), bytes.size()))
     {
-        DEKI_LOG_ERROR("deki-scatter: %s could not be saved", relative.c_str());
+        DEKI_LOG_ERROR("deki-placement: %s could not be saved", relative.c_str());
         return false;
     }
     AssetDatabase::ImportAsset(relative);
@@ -177,12 +177,12 @@ bool SaveScatter(const std::string& projectPath, const std::string& relative, co
     return true;
 }
 
-/// One change to a .scatter file, as its bytes before and after: undone by
+/// One change to a .placement file, as its bytes before and after: undone by
 /// writing the old ones back.
-class ScatterFileCommand : public Command
+class PlacementFileCommand : public Command
 {
 public:
-    ScatterFileCommand(std::string description, std::string projectPath, std::string relative,
+    PlacementFileCommand(std::string description, std::string projectPath, std::string relative,
                        std::vector<uint8_t> before, std::vector<uint8_t> after)
         : m_Description(std::move(description)),
           m_ProjectPath(std::move(projectPath)),
@@ -199,11 +199,11 @@ public:
 private:
     void Write(const std::vector<uint8_t>& bytes) const
     {
-        ScatterSource source;
+        PlacementSource source;
         std::string error;
-        if (DecodeScatterSource(bytes.data(), bytes.size(), source, error))
+        if (DecodePlacementSource(bytes.data(), bytes.size(), source, error))
         {
-            SaveScatter(m_ProjectPath, m_Relative, source);
+            SavePlacement(m_ProjectPath, m_Relative, source);
         }
     }
 
@@ -216,20 +216,20 @@ private:
 
 /// Records `after` as an undoable change of the file at `relative`, whose
 /// bytes were `before`, and saves it.
-void ChangeScatter(const char* description, const std::string& projectPath, const std::string& relative,
-                   const std::vector<uint8_t>& before, const ScatterSource& after)
+void ChangePlacement(const char* description, const std::string& projectPath, const std::string& relative,
+                   const std::vector<uint8_t>& before, const PlacementSource& after)
 {
     std::vector<uint8_t> bytes;
-    if (!EncodeScatterSource(after, bytes))
+    if (!EncodePlacementSource(after, bytes))
     {
         return;
     }
     CommandHistory::Instance().Execute(
-        std::make_unique<ScatterFileCommand>(description, projectPath, relative, before, std::move(bytes)));
+        std::make_unique<PlacementFileCommand>(description, projectPath, relative, before, std::move(bytes)));
 }
 
-/// A free name for a new scatter under assets/scatters.
-std::string NewScatterPath(const std::string& projectPath, const std::string& name)
+/// A free name for a new placement under assets/placements.
+std::string NewPlacementPath(const std::string& projectPath, const std::string& name)
 {
     std::string base;
     for (char c : name)
@@ -242,7 +242,7 @@ std::string NewScatterPath(const std::string& projectPath, const std::string& na
     }
     for (int n = 0;; ++n)
     {
-        const std::string relative = "assets/scatters/" + base + (n == 0 ? "" : "-" + std::to_string(n)) + ".scatter";
+        const std::string relative = "assets/placements/" + base + (n == 0 ? "" : "-" + std::to_string(n)) + ".placement";
         if (!fs::exists(fs::path(projectPath) / relative))
         {
             return relative;
@@ -262,8 +262,8 @@ std::string GuidOf(const std::string& picked)
     return AssetDatabase::AssetPathToGUID(picked);
 }
 
-/// The first Scatter among the children of `object`, or null.
-ScatterComponent* ScatterUnder(Deki::Object* object)
+/// The first Placement among the children of `object`, or null.
+PlacementComponent* PlacementUnder(Deki::Object* object)
 {
     if (!object)
     {
@@ -271,7 +271,7 @@ ScatterComponent* ScatterUnder(Deki::Object* object)
     }
     for (Deki::Object* child : object->GetChildren())
     {
-        if (ScatterComponent* found = child->GetComponent<ScatterComponent>())
+        if (PlacementComponent* found = child->GetComponent<PlacementComponent>())
         {
             return found;
         }
@@ -286,24 +286,24 @@ ScatterComponent* ScatterUnder(Deki::Object* object)
 class ObjectsBrush : public TerrainBrush
 {
 public:
-    const char* Name() const override { return Tr("Objects"); }
+    const char* Name() const override { return Tr("Place"); }
 
     void DrawSettings(const TerrainGround& ground) override
     {
         auto& ui = EditorUI::Get();
-        ScatterComponent* scatter = ScatterUnder(ground.object);
-        if (!scatter || !scatter->scatter.HasGuid())
+        PlacementComponent* placement = PlacementUnder(ground.object);
+        if (!placement || !placement->placement.HasGuid())
         {
-            if (ui.ActionButton(TrLabel("New Objects")))
+            if (ui.ActionButton(TrLabel("New Placement")))
             {
-                Create(ground, scatter);
+                Create(ground, placement);
             }
-            ui.Hint(Tr("Makes a .scatter file in assets/scatters and, under the Terrain, the object that draws "
+            ui.Hint(Tr("Makes a .placement file in assets/placements and, under the Terrain, the object that draws "
                        "it."));
             ShowError();
             return;
         }
-        const std::string relative = AssetDatabase::GUIDToAssetPath(scatter->scatter.guid);
+        const std::string relative = AssetDatabase::GUIDToAssetPath(placement->placement.guid);
         if (relative.empty() || !Load(ground.projectPath, relative))
         {
             ShowError();
@@ -331,19 +331,19 @@ public:
         }
         if (remove >= 0)
         {
-            ScatterSource after = m_Source;
+            PlacementSource after = m_Source;
             after.RemoveKind(remove);
-            ChangeScatter(Tr("Remove a kind of object"), ground.projectPath, relative, m_Bytes, after);
+            ChangePlacement(Tr("Remove a kind of object"), ground.projectPath, relative, m_Bytes, after);
             m_Loaded.clear();
             return;
         }
         if (m_Source.kinds.size() < static_cast<size_t>(kMaxKinds) && ui.ActionButton(TrLabel("Add Model")))
         {
             std::string picked;
-            m_Picker.Open("scatterModel", {}, AssetFilterType::All, picked, Deki3D::MeshAsset::kAssetTypeName);
+            m_Picker.Open("placementModel", {}, AssetFilterType::All, picked, Deki3D::MeshAsset::kAssetTypeName);
         }
         std::string picked;
-        if (m_Picker.Draw("scatterModel", picked) && !picked.empty())
+        if (m_Picker.Draw("placementModel", picked) && !picked.empty())
         {
             AddModel(ground.projectPath, relative, picked);
             return;
@@ -356,7 +356,7 @@ public:
         }
 
         // The chosen kind's settings, saved when the mouse lets go.
-        ScatterSourceKind& kind = m_Source.kinds[static_cast<size_t>(Kind())];
+        PlacementSourceKind& kind = m_Source.kinds[static_cast<size_t>(Kind())];
         bool changed = false;
         changed |= ui.SliderField(Tr("Spacing"), &kind.spacing, 0.2f, 50.0f);
         changed |= ui.SliderField(Tr("Smallest"), &kind.sizeMin, 0.05f, 10.0f);
@@ -364,26 +364,54 @@ public:
         changed |= ui.Checkbox(Tr("Random Turn"), &kind.randomTurn);
         changed |= ui.SliderField(Tr("Lean"), &kind.lean, 0.0f, 1.0f);
         changed |= ui.SliderField(Tr("Sink"), &kind.sink, 0.0f, 0.5f);
+        {
+            const std::string farPath = AssetDatabase::GUIDToAssetPath(kind.farModel);
+            const std::string farName =
+                kind.farModel.empty() ? std::string(Tr("(none)")) : fs::path(farPath).stem().string();
+            ui.ValueText((std::string(Tr("Far Model")) + ": " + farName).c_str());
+            if (ui.Button(TrLabel("Pick Far Model")))
+            {
+                std::string none;
+                m_Picker.Open("placementFarModel", {}, AssetFilterType::All, none, Deki3D::MeshAsset::kAssetTypeName);
+            }
+            if (!kind.farModel.empty())
+            {
+                ui.SameLine();
+                if (ui.Button(TrLabel("Clear Far Model")))
+                {
+                    kind.farModel.clear();
+                    m_Unsaved = true;
+                }
+            }
+            std::string farPicked;
+            if (m_Picker.Draw("placementFarModel", farPicked) && !farPicked.empty())
+            {
+                kind.farModel = GuidOf(farPicked);
+                m_Unsaved = true;
+            }
+        }
         kind.sizeMax = std::max(kind.sizeMax, kind.sizeMin);
         m_Unsaved |= changed;
         if (m_Unsaved && !ui.IsMouseDown(0) && !m_Stroking)
         {
             m_Unsaved = false;
-            ChangeScatter(Tr("Change a kind of object"), ground.projectPath, relative, m_Bytes, m_Source);
+            ChangePlacement(Tr("Change a kind of object"), ground.projectPath, relative, m_Bytes, m_Source);
             m_Loaded.clear();
         }
         ui.ValueText((std::to_string(m_Source.placements.size()) + " " + Tr("objects")).c_str());
         ui.Hint(Tr("Drag over the ground to lay objects of the marked kind, none nearer another than Spacing; "
                    "Strength is how fast. With Shift, takes out every object under the brush. Lean tips an object "
-                   "with the slope it is on, as a rock lies; Sink sets it into the ground."));
+                   "with the slope it is on, as a rock lies; Sink sets it into the ground. A Far Model is drawn in "
+                   "an object's place once it is a few dozen pixels tall: an impostor, a few flat panels cut to the "
+                   "model's outline, so a far forest costs little."));
         ShowError();
     }
 
     void BeginStroke(const TerrainGround& ground) override
     {
-        m_Scatter = ScatterUnder(ground.object);
+        m_Placement = PlacementUnder(ground.object);
         m_Stroking = false;
-        if (!m_Scatter || m_Loaded.empty())
+        if (!m_Placement || m_Loaded.empty())
         {
             return;
         }
@@ -395,7 +423,7 @@ public:
 
     void Dab(const TerrainGround& ground, const TerrainDab& dab) override
     {
-        if (!m_Stroking || ScatterUnder(ground.object) != m_Scatter)
+        if (!m_Stroking || PlacementUnder(ground.object) != m_Placement)
         {
             return;
         }
@@ -429,14 +457,14 @@ public:
         m_Stroking = false;
         if (m_Stroked)
         {
-            ChangeScatter(Tr("Lay objects on the terrain"), ground.projectPath, m_Loaded, m_StrokeBefore, m_Source);
+            ChangePlacement(Tr("Lay objects on the terrain"), ground.projectPath, m_Loaded, m_StrokeBefore, m_Source);
             m_Loaded.clear();
         }
-        if (ScatterUnder(ground.object) == m_Scatter && m_Scatter)
+        if (PlacementUnder(ground.object) == m_Placement && m_Placement)
         {
-            m_Scatter->ShowEditing(nullptr);
+            m_Placement->ShowEditing(nullptr);
         }
-        m_Scatter = nullptr;
+        m_Placement = nullptr;
     }
 
 private:
@@ -445,12 +473,12 @@ private:
 
     int Kind() const { return std::clamp(m_Kind, 0, std::max(0, static_cast<int>(m_Source.kinds.size()) - 1)); }
 
-    /// The Scatter draws the stroke as it goes, without the cheaper levels.
+    /// The Placement draws the stroke as it goes, without the cheaper levels.
     void ShowLive()
     {
-        if (m_Scatter && BakeScatter(m_Source, nullptr, m_Live))
+        if (m_Placement && BakePlacement(m_Source, nullptr, m_Live))
         {
-            m_Scatter->ShowEditing(&m_Live);
+            m_Placement->ShowEditing(&m_Live);
             if (Deki::AssetManager* assets = Deki::AssetManager::Get())
             {
                 assets->AdvanceEpoch();
@@ -474,8 +502,8 @@ private:
             return !m_Loaded.empty();  // what is in hand is newer than the file
         }
         m_Loaded.clear();
-        if (!ScatterReadBytes(path.string(), m_Bytes) ||
-            !DecodeScatterSource(m_Bytes.data(), m_Bytes.size(), m_Source, m_Error))
+        if (!PlacementReadBytes(path.string(), m_Bytes) ||
+            !DecodePlacementSource(m_Bytes.data(), m_Bytes.size(), m_Source, m_Error))
         {
             if (m_Error.empty())
             {
@@ -489,34 +517,34 @@ private:
         return true;
     }
 
-    /// A new .scatter file, and the object under the Terrain that draws it
-    /// unless `scatter` is there already.
-    void Create(const TerrainGround& ground, ScatterComponent* scatter)
+    /// A new .placement file, and the object under the Terrain that draws it
+    /// unless `placement` is there already.
+    void Create(const TerrainGround& ground, PlacementComponent* placement)
     {
         if (!ground.object)
         {
             return;
         }
-        const std::string relative = NewScatterPath(ground.projectPath, ground.object->GetName() + "-objects");
-        if (!SaveScatter(ground.projectPath, relative, ScatterSource{}))
+        const std::string relative = NewPlacementPath(ground.projectPath, ground.object->GetName() + "-objects");
+        if (!SavePlacement(ground.projectPath, relative, PlacementSource{}))
         {
-            m_Error = Tr("The scatter could not be saved.");
+            m_Error = Tr("The placement could not be saved.");
             return;
         }
-        if (!scatter)
+        if (!placement)
         {
             auto* child = new Deki::Object("Objects");
             ground.object->AddChild(child);
             AddComponentByName(child, "Deki3D::MeshComponent");
-            scatter = static_cast<ScatterComponent*>(AddComponentByName(child, "DekiScatter::ScatterComponent"));
+            placement = static_cast<PlacementComponent*>(AddComponentByName(child, "DekiPlacement::PlacementComponent"));
         }
-        if (!scatter)
+        if (!placement)
         {
-            m_Error = Tr("The Scatter could not be made.");
+            m_Error = Tr("The Placement could not be made.");
             return;
         }
-        scatter->scatter = Deki::AssetRef<ScatterAsset>{};
-        scatter->scatter.guid = AssetDatabase::AssetPathToGUID(relative);
+        placement->placement = Deki::AssetRef<PlacementAsset>{};
+        placement->placement.guid = AssetDatabase::AssetPathToGUID(relative);
         CommandHistory::Instance().MarkDirty();
         m_Loaded.clear();
         m_Error.clear();
@@ -531,7 +559,7 @@ private:
             m_Error = picked + Tr(" is not a model");
             return;
         }
-        ScatterSource after = m_Source;
+        PlacementSource after = m_Source;
         const int kind = after.AddKind(guid);
         if (kind < 0)
         {
@@ -540,7 +568,7 @@ private:
         }
         m_Kind = kind;
         m_Error.clear();
-        ChangeScatter(Tr("Add a kind of object"), projectPath, relative, m_Bytes, after);
+        ChangePlacement(Tr("Add a kind of object"), projectPath, relative, m_Bytes, after);
         m_Loaded.clear();
     }
 
@@ -555,20 +583,20 @@ private:
     std::string m_Loaded;  // the file m_Source is, relative; empty to read it again
     fs::file_time_type m_Written;
     std::vector<uint8_t> m_Bytes;
-    ScatterSource m_Source;
+    PlacementSource m_Source;
     std::string m_Error;
     AssetPicker m_Picker;
     int m_Kind = 0;
     bool m_Unsaved = false;  // a kind's settings changed and are not in the file yet
 
-    // A stroke: the Scatter it lays into, the file as it was, and the
+    // A stroke: the Placement it lays into, the file as it was, and the
     // objects as they go.
-    ScatterComponent* m_Scatter = nullptr;
+    PlacementComponent* m_Placement = nullptr;
     bool m_Stroking = false;
     bool m_Stroked = false;
     std::vector<uint8_t> m_StrokeBefore;
-    ScatterAsset m_Live;
-    ScatterChance m_Chance;
+    PlacementAsset m_Live;
+    PlacementChance m_Chance;
     float m_Owed = 0.0f;
 };
 
@@ -584,19 +612,19 @@ static TerrainBrushRegistrar s_ObjectsBrushRegistrar(&TheObjectsBrush());
 // The tools
 // ---------------------------------------------------------------------------
 
-class ScatterCreateTool : public CliTool
+class PlacementCreateTool : public CliTool
 {
 public:
-    const char* GetToolName() const override { return "scatter_create"; }
+    const char* GetToolName() const override { return "placement_create"; }
     const char* GetToolDescription() const override
     {
-        return "Make an empty .scatter file, for a Scatter's `scatter` property and scatter_place. Returns its path "
+        return "Make an empty .placement file, for a Placement's `placement` property and placement_paint. Returns its path "
                "and GUID. Overwrites a file at the path.";
     }
     const char* GetInputSchema() const override
     {
         return R"JSON({"type":"object","properties":{
-"path":{"type":"string","description":"Project-relative, e.g. assets/scatters/rocks.scatter"}},
+"path":{"type":"string","description":"Project-relative, e.g. assets/placements/rocks.placement"}},
 "required":["path"]})JSON";
     }
 
@@ -611,8 +639,8 @@ public:
         }
         const std::string relative = args["path"].get<std::string>();
         std::vector<uint8_t> bytes;
-        if (!EncodeScatterSource(ScatterSource{}, bytes) ||
-            !ScatterWriteBytes((fs::path(context.projectPath) / relative).string(), bytes.data(), bytes.size()))
+        if (!EncodePlacementSource(PlacementSource{}, bytes) ||
+            !PlacementWriteBytes((fs::path(context.projectPath) / relative).string(), bytes.data(), bytes.size()))
         {
             error = "could not write " + relative;
             return false;
@@ -626,15 +654,15 @@ public:
     }
 };
 
-REGISTER_EDITOR(ScatterCreateTool)
+REGISTER_EDITOR(PlacementCreateTool)
 
-class ScatterPlaceTool : public CliTool
+class PlacementPlaceTool : public CliTool
 {
 public:
-    const char* GetToolName() const override { return "scatter_place"; }
+    const char* GetToolName() const override { return "placement_paint"; }
     const char* GetToolDescription() const override
     {
-        return "Lay objects of a model in a .scatter file, as the Objects brush does: by chance in a disc on the "
+        return "Lay objects of a model in a .placement file, as the Place brush does: by chance in a disc on the "
                "ground, none nearer another than the spacing. With `remove`, takes the disc's objects out "
                "instead (of the model given, or of every kind). Places are x and z in the Terrain's own space, "
                "(0, 0) its middle. Returns how many it laid or took out, and how many there are.";
@@ -642,7 +670,7 @@ public:
     const char* GetInputSchema() const override
     {
         return R"JSON({"type":"object","properties":{
-"path":{"type":"string","description":"Project-relative .scatter file"},
+"path":{"type":"string","description":"Project-relative .placement file"},
 "model":{"type":"string","description":"The model: its GUID or project path. A kind is added for one the file has not"},
 "x":{"type":"number"},"z":{"type":"number"},
 "radius":{"type":"number","description":"The disc's, in metres"},
@@ -654,6 +682,8 @@ public:
 "randomTurn":{"type":"boolean"},
 "lean":{"type":"number","description":"0 to 1: how far the kind's objects tip with the slope"},
 "sink":{"type":"number","description":"How far they are set into the ground, as a share of their height"},
+"farModel":{"type":"string","description":"Sets the kind's: a model drawn in its place far off (GUID or project path; empty for none)"},
+"midModel":{"type":"string","description":"Sets the kind's: a lighter model with the same outline drawn in its place in between (GUID or project path; empty for none)"},
 "remove":{"type":"boolean"}},
 "required":["path","x","z","radius"]})JSON";
     }
@@ -669,8 +699,8 @@ public:
         }
         const std::string relative = args["path"].get<std::string>();
         const std::string absolute = (fs::path(context.projectPath) / relative).string();
-        ScatterSource source;
-        if (!LoadScatter(absolute, source, error))
+        PlacementSource source;
+        if (!LoadPlacement(absolute, source, error))
         {
             error = relative + ": " + error;
             return false;
@@ -702,22 +732,46 @@ public:
                 error = "needs a model";
                 return false;
             }
-            ScatterSourceKind& laid = source.kinds[static_cast<size_t>(kind)];
+            PlacementSourceKind& laid = source.kinds[static_cast<size_t>(kind)];
             laid.spacing = std::max(0.01f, args.value("spacing", laid.spacing));
             laid.sizeMin = args.value("sizeMin", laid.sizeMin);
             laid.sizeMax = std::max(laid.sizeMin, args.value("sizeMax", laid.sizeMax));
             laid.randomTurn = args.value("randomTurn", laid.randomTurn);
+            if (args.contains("midModel") && args["midModel"].is_string())
+            {
+                const std::string mid = args["midModel"].get<std::string>();
+                laid.midModel = mid.empty() ? std::string() : GuidOf(mid);
+                ModelGeometry midGeometry;
+                if (!mid.empty() &&
+                    (laid.midModel.empty() || !ReadModel(context.projectPath, laid.midModel, midGeometry)))
+                {
+                    error = mid + " is not a model of the project";
+                    return false;
+                }
+            }
+            if (args.contains("farModel") && args["farModel"].is_string())
+            {
+                const std::string far = args["farModel"].get<std::string>();
+                laid.farModel = far.empty() ? std::string() : GuidOf(far);
+                ModelGeometry farGeometry;
+                if (!far.empty() &&
+                    (laid.farModel.empty() || !ReadModel(context.projectPath, laid.farModel, farGeometry)))
+                {
+                    error = far + " is not a model of the project";
+                    return false;
+                }
+            }
             laid.lean = args.value("lean", laid.lean);
             laid.sink = args.value("sink", laid.sink);
             // Enough tries to fill the disc: several for each object it has room for.
             const int fill = static_cast<int>(radius * radius / (laid.spacing * laid.spacing) * 30.0f) + 8;
-            ScatterChance chance;
+            PlacementChance chance;
             chance.state = static_cast<uint32_t>(args.value("seed", 1));
             changed =
                 PlaceInDisc(source, kind, x, z, radius, args.value("tries", fill), args.value("extent", 0.0f), chance);
         }
         std::vector<uint8_t> bytes;
-        if (!EncodeScatterSource(source, bytes) || !ScatterWriteBytes(absolute, bytes.data(), bytes.size()))
+        if (!EncodePlacementSource(source, bytes) || !PlacementWriteBytes(absolute, bytes.data(), bytes.size()))
         {
             error = "could not write " + relative;
             return false;
@@ -735,21 +789,22 @@ public:
     }
 };
 
-REGISTER_EDITOR(ScatterPlaceTool)
+REGISTER_EDITOR(PlacementPlaceTool)
 
-class ScatterInfoTool : public CliTool
+class PlacementInfoTool : public CliTool
 {
 public:
-    const char* GetToolName() const override { return "scatter_info"; }
+    const char* GetToolName() const override { return "placement_info"; }
     const char* GetToolDescription() const override
     {
-        return "What a .scatter file holds: its kinds (model, settings, how many objects) and, from its bake, each "
-               "kind's triangles at every level of detail.";
+        return "What a .placement file holds: its kinds (model, settings, how many objects) and, from its bake, each "
+               "kind's triangles at every level of detail and how far each cheaper level strays from the whole model, in "
+               "the model's units (levelErrors).";
     }
     const char* GetInputSchema() const override
     {
         return R"JSON({"type":"object","properties":{
-"path":{"type":"string","description":"Project-relative .scatter file"}},
+"path":{"type":"string","description":"Project-relative .placement file"}},
 "required":["path"]})JSON";
     }
 
@@ -763,24 +818,25 @@ public:
             return false;
         }
         const std::string relative = args["path"].get<std::string>();
-        ScatterSource source;
-        if (!LoadScatter((fs::path(context.projectPath) / relative).string(), source, error))
+        PlacementSource source;
+        if (!LoadPlacement((fs::path(context.projectPath) / relative).string(), source, error))
         {
             error = relative + ": " + error;
             return false;
         }
         const ModelReader models = [&](const std::string& guid, ModelGeometry& out)
         { return ReadModel(context.projectPath, guid, out); };
-        ScatterAsset baked;
-        BakeScatter(source, &models, baked);
+        PlacementAsset baked;
+        BakePlacement(source, &models, baked);
         json kinds = json::array();
         for (size_t k = 0; k < source.kinds.size(); ++k)
         {
-            const ScatterSourceKind& kind = source.kinds[k];
+            const PlacementSourceKind& kind = source.kinds[k];
             ModelGeometry model;
             const bool found = ReadModel(context.projectPath, kind.model, model);
             json triangles = json::array();
             triangles.push_back(model.indices.size() / 3);
+            json errors = json::array();
             for (int level = 0; found && k < baked.KindCount() && level < kCheaperLevels; ++level)
             {
                 size_t count = 0;
@@ -791,15 +847,17 @@ public:
                 if (baked.Kind(static_cast<uint32_t>(k)).submeshCount > 0)
                 {
                     triangles.push_back(count);
+                    errors.push_back(baked.Kind(static_cast<uint32_t>(k)).error[level]);
                 }
             }
             kinds.push_back(json{ { "model", AssetDatabase::GUIDToAssetPath(kind.model) },
                                   { "guid", kind.model },
                                   { "found", found },
                                   { "objects", std::count_if(source.placements.begin(), source.placements.end(),
-                                                             [&](const ScatterPlacement& p) { return p.kind == k; }) },
+                                                             [&](const PlacedObject& p) { return p.kind == k; }) },
                                   { "corners", model.positions.size() / 3 },
                                   { "triangles", triangles },
+                                  { "levelErrors", errors },
                                   { "spacing", kind.spacing },
                                   { "sizeMin", kind.sizeMin },
                                   { "sizeMax", kind.sizeMax },
@@ -811,67 +869,75 @@ public:
     }
 };
 
-REGISTER_EDITOR(ScatterInfoTool)
+REGISTER_EDITOR(PlacementInfoTool)
 
 // ---------------------------------------------------------------------------
 // The bake, for the editor's cache and for each build
 // ---------------------------------------------------------------------------
 
 /// Whether the baked file at `path` is of the version this package reads.
-bool ScatterCachedIsCurrent(const std::string& path)
+bool PlacementCachedIsCurrent(const std::string& path)
 {
-    ScatterAssetHeader header;
+    PlacementAssetHeader header;
     std::ifstream in(path, std::ios::binary);
     in.read(reinterpret_cast<char*>(&header), sizeof(header));
-    return in && std::memcmp(header.magic, "DSCB", 4) == 0 && header.version == kScatterAssetVersion;
+    return in && std::memcmp(header.magic, "DSCB", 4) == 0 && header.version == kPlacementAssetVersion;
 }
 
-/// The models a scatter names, by GUID.
+/// The models a placement names, by GUID.
 std::vector<std::string> ModelsOf(const std::string& absolutePath)
 {
     std::vector<std::string> guids;
-    ScatterSource source;
+    PlacementSource source;
     std::string error;
-    if (LoadScatter(absolutePath, source, error))
+    if (LoadPlacement(absolutePath, source, error))
     {
-        for (const ScatterSourceKind& kind : source.kinds)
+        // Its far and mid models too: a build without them draws every
+        // object whole at any distance.
+        for (const PlacementSourceKind& kind : source.kinds)
         {
-            guids.push_back(kind.model);
+            for (const std::string* guid : { &kind.model, &kind.farModel, &kind.midModel })
+            {
+                if (!guid->empty())
+                {
+                    guids.push_back(*guid);
+                }
+            }
         }
     }
     return guids;
 }
 
-struct ScatterAssetRegistrar
+struct PlacementAssetRegistrar
 {
-    ScatterAssetRegistrar()
+    PlacementAssetRegistrar()
     {
-        AssetTypeRegistry::Instance().RegisterCategory(".scatter", AssetCategory::Data);
+        AssetTypeRegistry::Instance().RegisterCategory(".placement", AssetCategory::Data);
         AssetPipeline::OnStarted(
             [](AssetPipeline* pipeline)
             {
                 pipeline->RegisterCacheHandler(
-                    ".scatter",
+                    ".placement",
                     [](const AssetCacheContext& ctx)
                     {
-                        if (ctx.hasCachedVersion && ctx.cacheIsFresh && ScatterCachedIsCurrent(ctx.cachePath))
+                        if (ctx.hasCachedVersion && ctx.cacheIsFresh && PlacementCachedIsCurrent(ctx.cachePath))
                         {
                             return AssetCacheResult::Cached;
                         }
                         std::string error;
-                        if (!BakeScatterFile(ctx.absolutePath, ctx.projectPath, ctx.cachePath, error))
+                        if (!BakePlacementFile(ctx.absolutePath, ctx.projectPath, ctx.cachePath, error))
                         {
-                            DEKI_LOG_WARNING("deki-scatter: %s: %s", ctx.relativePath.c_str(), error.c_str());
+                            DEKI_LOG_WARNING("deki-placement: %s: %s", ctx.relativePath.c_str(), error.c_str());
                             return AssetCacheResult::NotCached;
                         }
                         return AssetCacheResult::Cached;
                     });
                 pipeline->RegisterExportEncoder(
-                    ".scatter",
+                    ".placement",
                     [](const AssetExportContext& ctx)
                     {
                         std::string error;
-                        if (!BakeScatterFile(ctx.absolutePath, ctx.projectPath, ctx.outPath, error))
+                        if (!BakePlacementFile(ctx.absolutePath, ctx.projectPath, ctx.outPath, error))
                         {
                             *ctx.error = ctx.relativePath + ": " + error;
                             return false;
@@ -879,11 +945,11 @@ struct ScatterAssetRegistrar
                         return true;
                     });
                 // A build ships the models with it.
-                pipeline->RegisterDependencyReporter(".scatter", [](const std::string& absolutePath, AssetPipeline*)
+                pipeline->RegisterDependencyReporter(".placement", [](const std::string& absolutePath, AssetPipeline*)
                                                      { return ModelsOf(absolutePath); });
                 // Its models' cheaper levels are baked into it.
                 pipeline->RegisterSourceFilesReporter(
-                    ".scatter",
+                    ".placement",
                     [](const std::string& absolutePath)
                     {
                         std::vector<std::string> files;
@@ -902,7 +968,7 @@ struct ScatterAssetRegistrar
     }
 };
 
-static ScatterAssetRegistrar s_ScatterAssetRegistrar;
+static PlacementAssetRegistrar s_PlacementAssetRegistrar;
 
 }  // namespace
 

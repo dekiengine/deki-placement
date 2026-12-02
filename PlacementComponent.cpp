@@ -1,33 +1,42 @@
-#include "ScatterComponent.h"
+#include "PlacementComponent.h"
 
 #include "deki-3d/Mesh3DBackend.h"  // NextRevision
+#include "deki-3d/MeshComponent.h"
 #include "deki-terrain/TerrainComponent.h"
 
 #include <deki/Object.h>
 #include <deki/Scene.h>
+#include <deki/Time.h>
 #include <deki/profiling/Profiler.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 
-namespace DekiScatter
+namespace DekiPlacement
 {
 
 namespace
 {
 
-// An object is drawn whole while it is at least this many pixels tall, and
-// at its first cheaper level while at least this many.
-constexpr float kWholeFrom = 110.0f;
-constexpr float kCheaperFrom = 45.0f;
+// An object is drawn as its far model, where its kind has one, once shorter
+// than this many pixels. Its cheaper levels go by how far they stray from
+// the whole model (Pixel Error).
+constexpr float kFarFrom = 70.0f;
+// A mid model is made to keep the whole model's outline: taken as straying
+// this share of the model's height.
+constexpr float kMidError = 0.01f;
+// How far an object's top sways at full Wind and full gust, in metres, for
+// every 10 metres of its height.
+constexpr float kSwayPerTen = 0.35f;
 // A square of objects is about this long a side, in the object's units: the
 // Terrain's squares cut into whole pieces no longer than it. Shorter squares
 // are more draws; longer ones draw far objects as finely as near ones.
 constexpr float kSquareLength = 40.0f;
 constexpr int kMostSquares = 128;
 
-uint64_t ScatterMixed(uint64_t hash, const void* data, size_t bytes)
+uint64_t PlacementMixed(uint64_t hash, const void* data, size_t bytes)
 {
     const uint8_t* at = static_cast<const uint8_t*>(data);
     for (size_t i = 0; i < bytes; ++i)
@@ -38,12 +47,12 @@ uint64_t ScatterMixed(uint64_t hash, const void* data, size_t bytes)
 }
 
 template <typename T>
-uint64_t ScatterMixed(uint64_t hash, const T& value)
+uint64_t PlacementMixed(uint64_t hash, const T& value)
 {
-    return ScatterMixed(hash, &value, sizeof(value));
+    return PlacementMixed(hash, &value, sizeof(value));
 }
 
-/// The Terrain the scatter lies on: its parent's, else the scene's first.
+/// The Terrain the placement lies on: its parent's, else the scene's first.
 DekiTerrain::TerrainComponent* TerrainOf(const Deki::Object* owner)
 {
     using DekiTerrain::TerrainComponent;
@@ -90,25 +99,33 @@ DekiTerrain::TerrainComponent* TerrainOf(const Deki::Object* owner)
 
 /// Whether `kind`'s cheaper level `level` is the level before it over again
 /// for `submesh`: a model that got no cheaper there.
-bool SameAsBefore(const ScatterAsset& asset, uint32_t kind, int level, uint32_t submesh)
+bool SameAsBefore(const PlacementAsset& asset, uint32_t kind, int level, uint32_t submesh)
 {
     if (level == 0)
     {
         return false;
     }
-    const ScatterRange& now = *asset.Range(kind, level, submesh);
-    const ScatterRange& before = *asset.Range(kind, level - 1, submesh);
+    const PlacementRange& now = *asset.Range(kind, level, submesh);
+    const PlacementRange& before = *asset.Range(kind, level - 1, submesh);
     return now.firstIndex == before.firstIndex && now.indexCount == before.indexCount;
 }
 
 // A kind as it is merged: its model and where its materials are in the
-// scatter's.
+// placement's.
 struct KindModel
 {
     const Deki3D::Mesh3D* mesh = nullptr;
     uint16_t firstMaterial = 0;
     bool cheaper = false;  // its cheaper levels are there and fit the model
     float height = 0.0f;
+    // How far each cheaper level (or the mid model in their place) strays
+    // from the whole model, in its units; 0 for a level that is the whole.
+    float error[kCheaperLevels] = {};
+    // Its far and mid models, or null, and where their materials are.
+    const Deki3D::Mesh3D* far = nullptr;
+    uint16_t farFirstMaterial = 0;
+    const Deki3D::Mesh3D* mid = nullptr;
+    uint16_t midFirstMaterial = 0;
 };
 
 /// Whether the box from `low` to `high` is all off one side of the view.
@@ -133,34 +150,36 @@ bool OutOfView(const Deki::Mat4& m, const Deki::Vector3& low, const Deki::Vector
 
 }  // namespace
 
-ScatterComponent::ScatterComponent()
+PlacementComponent::PlacementComponent()
 {
+    // This package's sway.shader (its GUID comes from its path in the package).
+    swayShader.guid = "f348b78b-9bf4-a16b-083d-ac6142d89f37";
     m_Mesh.layout = Deki3D::LayoutPNTC();
     m_Mesh.indexBytes = 4;
 }
 
-ScatterComponent::~ScatterComponent() = default;
+PlacementComponent::~PlacementComponent() = default;
 
 #ifdef DEKI_EDITOR
-void ScatterComponent::ShowEditing(const ScatterAsset* live)
+void PlacementComponent::ShowEditing(const PlacementAsset* live)
 {
     m_Editing = live;
     m_MadeOf = 0;
 }
 #endif
 
-const ScatterAsset* ScatterComponent::Asset()
+const PlacementAsset* PlacementComponent::Asset()
 {
     if (m_Editing)
     {
         return m_Editing;
     }
-    return scatter.HasGuid() ? scatter.Get() : nullptr;
+    return placement.HasGuid() ? placement.Get() : nullptr;
 }
 
-bool ScatterComponent::Refresh()
+bool PlacementComponent::Refresh()
 {
-    const ScatterAsset* asset = Asset();
+    const PlacementAsset* asset = Asset();
     if (!asset || asset->PlacementCount() == 0)
     {
         m_MadeOf = 0;
@@ -169,16 +188,19 @@ bool ScatterComponent::Refresh()
         return false;
     }
     // The models, by their GUIDs.
-    if (m_Models.size() != asset->KindCount())
+    if (m_Models.size() != asset->KindCount() || m_FarModels.size() != asset->KindCount() ||
+        m_MidModels.size() != asset->KindCount())
     {
         m_Models.assign(asset->KindCount(), {});
+        m_FarModels.assign(asset->KindCount(), {});
+        m_MidModels.assign(asset->KindCount(), {});
     }
     DekiTerrain::TerrainComponent* terrain = TerrainOf(GetOwner());
     uint64_t made = 14695981039346656037ull;
-    made = ScatterMixed(made, asset);
-    made = ScatterMixed(made, asset->Revision());
-    made = ScatterMixed(made, terrain);
-    made = ScatterMixed(made, terrain ? terrain->Revision() : 0u);
+    made = PlacementMixed(made, asset);
+    made = PlacementMixed(made, asset->Revision());
+    made = PlacementMixed(made, terrain);
+    made = PlacementMixed(made, terrain ? terrain->Revision() : 0u);
     for (uint32_t k = 0; k < asset->KindCount(); ++k)
     {
         if (m_Models[k].guid != asset->Kind(k).model)
@@ -188,8 +210,26 @@ bool ScatterComponent::Refresh()
         }
         const Deki3D::MeshAsset* model = m_Models[k].HasGuid() ? m_Models[k].Get() : nullptr;
         model = model && model->Valid() ? model : nullptr;
-        made = ScatterMixed(made, model);
-        made = ScatterMixed(made, model ? model->View().revision : 0u);
+        made = PlacementMixed(made, model);
+        made = PlacementMixed(made, model ? model->View().revision : 0u);
+        if (m_FarModels[k].guid != asset->Kind(k).farModel)
+        {
+            m_FarModels[k] = {};
+            m_FarModels[k].guid = asset->Kind(k).farModel;
+        }
+        const Deki3D::MeshAsset* far = m_FarModels[k].HasGuid() ? m_FarModels[k].Get() : nullptr;
+        far = far && far->Valid() ? far : nullptr;
+        made = PlacementMixed(made, far);
+        made = PlacementMixed(made, far ? far->View().revision : 0u);
+        if (m_MidModels[k].guid != asset->Kind(k).midModel)
+        {
+            m_MidModels[k] = {};
+            m_MidModels[k].guid = asset->Kind(k).midModel;
+        }
+        const Deki3D::MeshAsset* mid = m_MidModels[k].HasGuid() ? m_MidModels[k].Get() : nullptr;
+        mid = mid && mid->Valid() ? mid : nullptr;
+        made = PlacementMixed(made, mid);
+        made = PlacementMixed(made, mid ? mid->View().revision : 0u);
     }
     if (made == m_MadeOf)
     {
@@ -205,15 +245,16 @@ bool ScatterComponent::Refresh()
     return true;
 }
 
-bool ScatterComponent::Build(const ScatterAsset& asset)
+bool PlacementComponent::Build(const PlacementAsset& asset)
 {
-    DEKI_PROFILE_SCOPE_C("rendering", "Scatter objects made");
+    DEKI_PROFILE_SCOPE_C("rendering", "Placement objects made");
     DekiTerrain::TerrainComponent* terrain = TerrainOf(GetOwner());
-    const ScatterPlacement* placements = asset.Placements();
+    const PlacedObject* placements = asset.Placements();
 
     // The kinds' models and their materials, one table for all.
     std::vector<KindModel> kinds(asset.KindCount());
     m_Materials.clear();
+    m_Swaying.clear();
     for (uint32_t k = 0; k < asset.KindCount(); ++k)
     {
         const Deki3D::MeshAsset* model = m_Models[k].HasGuid() ? m_Models[k].Get() : nullptr;
@@ -226,14 +267,29 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
         kind.firstMaterial = static_cast<uint16_t>(m_Materials.size());
         kind.height = kind.mesh->boundsMax.y - kind.mesh->boundsMin.y;
         m_Materials.insert(m_Materials.end(), model->Materials(), model->Materials() + model->MaterialCount());
+        m_Swaying.emplace_back(kind.firstMaterial, static_cast<uint16_t>(model->MaterialCount()));
+        const Deki3D::MeshAsset* far = m_FarModels[k].HasGuid() ? m_FarModels[k].Get() : nullptr;
+        if (far && far->Valid() && far->View().submeshCount > 0)
+        {
+            kind.far = &far->View();
+            kind.farFirstMaterial = static_cast<uint16_t>(m_Materials.size());
+            m_Materials.insert(m_Materials.end(), far->Materials(), far->Materials() + far->MaterialCount());
+        }
+        const Deki3D::MeshAsset* mid = m_MidModels[k].HasGuid() ? m_MidModels[k].Get() : nullptr;
+        if (mid && mid->Valid() && mid->View().submeshCount > 0)
+        {
+            kind.mid = &mid->View();
+            kind.midFirstMaterial = static_cast<uint16_t>(m_Materials.size());
+            m_Materials.insert(m_Materials.end(), mid->Materials(), mid->Materials() + mid->MaterialCount());
+        }
         // Its cheaper levels fit the model they were made from: a model
-        // imported again since is drawn whole until the scatter is baked again.
+        // imported again since is drawn whole until the placement is baked again.
         kind.cheaper = asset.Kind(k).submeshCount == kind.mesh->submeshCount && kind.mesh->submeshCount > 0;
         for (int level = 0; kind.cheaper && level < kCheaperLevels; ++level)
         {
             for (uint32_t s = 0; kind.cheaper && s < kind.mesh->submeshCount; ++s)
             {
-                const ScatterRange& range = *asset.Range(k, level, s);
+                const PlacementRange& range = *asset.Range(k, level, s);
                 for (uint32_t i = 0; i < range.indexCount; ++i)
                 {
                     if (asset.Indices()[range.firstIndex + i] >= kind.mesh->vertexCount)
@@ -243,6 +299,12 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
                     }
                 }
             }
+        }
+        for (int level = 0; level < kCheaperLevels; ++level)
+        {
+            kind.error[level] = kind.mid       ? kind.height * kMidError
+                                : kind.cheaper ? asset.Kind(k).error[level]
+                                               : 0.0f;
         }
     }
 
@@ -263,7 +325,7 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
     }
     const int cut = std::max(1, static_cast<int>(std::ceil(size / static_cast<float>(across) / kSquareLength)));
     across = std::min(across * cut, kMostSquares);
-    const auto squareOf = [&](const ScatterPlacement& p)
+    const auto squareOf = [&](const PlacedObject& p)
     {
         const auto along = [&](float v)
         { return std::clamp(static_cast<int>((v / size + 0.5f) * static_cast<float>(across)), 0, across - 1); };
@@ -297,8 +359,10 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
     {
         const uint32_t k = placements[p].kind;
         const KindModel& kind = kinds[k];
-        vertexCount += kind.mesh->vertexCount;
-        indexCount += kind.mesh->indexCount;
+        vertexCount +=
+            kind.mesh->vertexCount + (kind.far ? kind.far->vertexCount : 0u) + (kind.mid ? kind.mid->vertexCount : 0u);
+        indexCount +=
+            kind.mesh->indexCount + (kind.far ? kind.far->indexCount : 0u) + (kind.mid ? kind.mid->indexCount : 0u);
         for (int level = 0; kind.cheaper && level < kCheaperLevels; ++level)
         {
             for (uint32_t s = 0; s < kind.mesh->submeshCount; ++s)
@@ -323,8 +387,11 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
     uint32_t index = 0;
     Deki::Vector3 low(1e30f, 1e30f, 1e30f);
     Deki::Vector3 high(-1e30f, -1e30f, -1e30f);
-    // Where each object of the run being merged has its corners.
+    // Where each object of the run being merged has its corners, and its
+    // far model's.
     std::vector<uint32_t> firstVertex;
+    std::vector<uint32_t> firstFarVertex;
+    std::vector<uint32_t> firstMidVertex;
     int lastSquare = -1;
     for (size_t run = 0; run < order.size();)
     {
@@ -352,10 +419,12 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
 
         // The corners, each object's stood on the ground.
         firstVertex.clear();
+        firstFarVertex.clear();
+        firstMidVertex.clear();
         for (size_t o = run; o < end; ++o)
         {
-            const ScatterPlacement& p = placements[order[o]];
-            const ScatterKind& sits = asset.Kind(k);
+            const PlacedObject& p = placements[order[o]];
+            const PlacementKind& sits = asset.Kind(k);
             const float ground = terrain ? terrain->HeightAt(p.x, p.z) : 0.0f;
             // Its own up: straight up, leant towards the ground's by Lean.
             Deki::Vector3 up(0.0f, 1.0f, 0.0f);
@@ -369,36 +438,68 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
             right = (right - up * right.Dot(up)).Normalized();
             const Deki::Vector3 forward = right.Cross(up);
             const Deki::Vector3 origin(p.x, ground - sits.sink * p.size * kind.height, p.z);
-            firstVertex.push_back(vertex);
-            for (uint32_t v = 0; v < mesh.vertexCount; ++v)
+            const auto place = [&](const Deki3D::Mesh3D& model, uint32_t v)
             {
-                const uint8_t* from = static_cast<const uint8_t*>(mesh.VertexAt(v));
+                const uint8_t* from = static_cast<const uint8_t*>(model.VertexAt(v));
                 Deki3D::VertexPNTC& to = m_Vertices[vertex++];
                 Deki::Vector3 at;
-                std::memcpy(&at, from + mesh.layout.positionOffset, sizeof(at));
+                std::memcpy(&at, from + model.layout.positionOffset, sizeof(at));
                 to.position = origin + (right * at.x + up * at.y + forward * at.z) * p.size;
                 Deki::Vector3 normal(0.0f, 1.0f, 0.0f);
-                if (mesh.layout.HasNormals())
+                if (model.layout.HasNormals())
                 {
-                    std::memcpy(&normal, from + mesh.layout.normalOffset, sizeof(normal));
+                    std::memcpy(&normal, from + model.layout.normalOffset, sizeof(normal));
                 }
                 to.normal = right * normal.x + up * normal.y + forward * normal.z;
                 to.u = to.v = 0.0f;
-                if (mesh.layout.HasUVs())
+                if (model.layout.HasUVs())
                 {
-                    std::memcpy(&to.u, from + mesh.layout.uvOffset, sizeof(float) * 2);
+                    std::memcpy(&to.u, from + model.layout.uvOffset, sizeof(float) * 2);
                 }
                 to.color = 0xFFFFFFFFu;
-                if (mesh.layout.HasColors())
+                if (model.layout.HasColors())
                 {
-                    std::memcpy(&to.color, from + mesh.layout.colorOffset, sizeof(to.color));
+                    std::memcpy(&to.color, from + model.layout.colorOffset, sizeof(to.color));
                 }
+                // Alpha: how far up its model the corner is, 0 at the foot and
+                // 1 at the top, for a shader that sways it (sway.shader); an
+                // opaque material does not read its corners' alpha.
+                const float tall = model.boundsMax.y - model.boundsMin.y;
+                const float upAt = tall > 0.0f ? (at.y - model.boundsMin.y) / tall : 0.0f;
+                to.color = (to.color & 0x00FFFFFFu) |
+                           static_cast<uint32_t>(std::lround(std::min(std::max(upAt, 0.0f), 1.0f) * 255.0f)) << 24;
                 into.low = Deki::Vector3(std::min(into.low.x, to.position.x), std::min(into.low.y, to.position.y),
                                          std::min(into.low.z, to.position.z));
                 into.high = Deki::Vector3(std::max(into.high.x, to.position.x), std::max(into.high.y, to.position.y),
                                           std::max(into.high.z, to.position.z));
+            };
+            firstVertex.push_back(vertex);
+            for (uint32_t v = 0; v < mesh.vertexCount; ++v)
+            {
+                place(mesh, v);
+            }
+            if (kind.mid)
+            {
+                firstMidVertex.push_back(vertex);
+                for (uint32_t v = 0; v < kind.mid->vertexCount; ++v)
+                {
+                    place(*kind.mid, v);
+                }
+            }
+            if (kind.far)
+            {
+                firstFarVertex.push_back(vertex);
+                for (uint32_t v = 0; v < kind.far->vertexCount; ++v)
+                {
+                    place(*kind.far, v);
+                }
             }
             into.tallest = std::max(into.tallest, kind.height * p.size);
+            for (int level = 0; level < kCheaperLevels; ++level)
+            {
+                into.error[level] = std::max(into.error[level], kind.error[level] * p.size);
+            }
+            into.hasFar = into.hasFar || kind.far != nullptr;
         }
 
         // The indices: a batch a material of the model, each level's of
@@ -417,16 +518,17 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
                 }
             }
             batch.count[0] = index - batch.first[0];
-            for (int level = 1; level < kLevels; ++level)
+            for (int level = 1; level < kFarLevel; ++level)
             {
-                // Without a cheaper level, the one before it again.
-                batch.first[level] = batch.first[level - 1];
-                batch.count[level] = batch.count[level - 1];
-                if (!kind.cheaper || SameAsBefore(asset, k, level - 1, s))
+                // Without a cheaper level, the one before it again; with a
+                // mid model, that in its place.
+                batch.first[level] = kind.mid ? index : batch.first[level - 1];
+                batch.count[level] = kind.mid ? 0u : batch.count[level - 1];
+                if (kind.mid || !kind.cheaper || SameAsBefore(asset, k, level - 1, s))
                 {
                     continue;
                 }
-                const ScatterRange& range = *asset.Range(k, level - 1, s);
+                const PlacementRange& range = *asset.Range(k, level - 1, s);
                 batch.first[level] = index;
                 for (uint32_t first : firstVertex)
                 {
@@ -437,6 +539,54 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
                 }
                 batch.count[level] = index - batch.first[level];
             }
+            // Far off: the far model in its place, else the cheapest level.
+            batch.first[kFarLevel] = kind.far ? index : batch.first[kFarLevel - 1];
+            batch.count[kFarLevel] = kind.far ? 0u : batch.count[kFarLevel - 1];
+            m_Batches.push_back(batch);
+        }
+        // The mid model's batches: in between, and far off too where there
+        // is no far model.
+        for (uint32_t s = 0; kind.mid && s < kind.mid->submeshCount; ++s)
+        {
+            const Deki3D::Submesh3D& part = kind.mid->submeshes[s];
+            Batch batch;
+            batch.material = static_cast<uint16_t>(kind.midFirstMaterial + part.materialIndex);
+            const uint32_t first = index;
+            for (uint32_t start : firstMidVertex)
+            {
+                for (uint32_t i = 0; i < part.indexCount; ++i)
+                {
+                    m_Indices[index++] = start + kind.mid->IndexAt(part.firstIndex + i);
+                }
+            }
+            for (int level = 0; level < kLevels; ++level)
+            {
+                const bool drawn = level > 0 && (level < kFarLevel || !kind.far);
+                batch.first[level] = first;
+                batch.count[level] = drawn ? index - first : 0u;
+            }
+            m_Batches.push_back(batch);
+        }
+        // The far model's batches: drawn far off only.
+        for (uint32_t s = 0; kind.far && s < kind.far->submeshCount; ++s)
+        {
+            const Deki3D::Submesh3D& part = kind.far->submeshes[s];
+            Batch batch;
+            batch.material = static_cast<uint16_t>(kind.farFirstMaterial + part.materialIndex);
+            for (int level = 0; level < kFarLevel; ++level)
+            {
+                batch.first[level] = index;
+                batch.count[level] = 0;
+            }
+            batch.first[kFarLevel] = index;
+            for (uint32_t first : firstFarVertex)
+            {
+                for (uint32_t i = 0; i < part.indexCount; ++i)
+                {
+                    m_Indices[index++] = first + kind.far->IndexAt(part.firstIndex + i);
+                }
+            }
+            batch.count[kFarLevel] = index - batch.first[kFarLevel];
             m_Batches.push_back(batch);
         }
         into.batchCount = static_cast<uint32_t>(m_Batches.size()) - into.firstBatch;
@@ -448,6 +598,10 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
         for (uint32_t b = 0; b < square.batchCount; ++b)
         {
             const Batch& batch = m_Batches[square.firstBatch + b];
+            if (batch.count[0] == 0)
+            {
+                continue;  // a far model's, drawn far off only
+            }
             Deki3D::Submesh3D part;
             part.firstIndex = batch.first[0];
             part.indexCount = batch.count[0];
@@ -475,19 +629,86 @@ bool ScatterComponent::Build(const ScatterAsset& asset)
     return true;
 }
 
-const Deki3D::Mesh3D* ScatterComponent::ProvideMesh()
+void PlacementComponent::SetUpMesh()
+{
+    Deki3D::MeshComponent* mesh = GetOwner() ? GetOwner()->GetComponent<Deki3D::MeshComponent>() : nullptr;
+    if (!mesh)
+    {
+        return;
+    }
+    mesh->inMirror = reflected;
+    // The sway shader on the whole models' materials while the wind blows:
+    // near objects sway, the cheaper ones further off keep the built-in
+    // program, which costs a small GPU much less, and sway there would not
+    // show. A shader of the Mesh's own (it then draws every material) is
+    // left as it is; an earlier build's sway on it is taken off.
+    if (mesh->shader.guid == swayShader.guid && !mesh->shader.guid.empty())
+    {
+        mesh->shader.guid.clear();
+        mesh->shader.ptr = nullptr;
+        mesh->shader.loadAttempted = false;
+    }
+    const DekiRendering::ShaderAsset* sway = wind > 0.0f && swayShader.HasGuid() ? swayShader.Get() : nullptr;
+    for (const auto& [first, count] : m_Swaying)
+    {
+        for (uint16_t m = first; m < first + count && m < m_Materials.size(); ++m)
+        {
+            m_Materials[m].shader = sway;
+        }
+    }
+    const bool sways = sway != nullptr;
+    // Its shadow from the still objects: a swaying one would have the shadow
+    // map drawn again every frame, the ground and all.
+    mesh->stillShadow = sways;
+    if (!sways)
+    {
+        return;
+    }
+    // uParams.x: how far the tallest objects' tops sway, in metres; uColor:
+    // which way the wind blows.
+    float tallest = 0.0f;
+    for (const Square& square : m_Squares)
+    {
+        tallest = std::max(tallest, square.tallest);
+    }
+    // The scene's wind (a Sky's, so the trees bend the way the clouds go),
+    // else a steady one the way Wind Direction says.
+    Deki3D::Wind3D blowing;
+    const float way = windDirection * 0.017453293f;
+    blowing.towardX = std::cos(way);
+    blowing.towardZ = std::sin(way);
+    Deki3D::SceneWind(GetOwner(), blowing);
+    const Deki::Vector3 params(std::min(std::max(wind, 0.0f), 1.0f) * blowing.strength * kSwayPerTen *
+                                   std::max(tallest, 1.0f) / 10.0f,
+                               0.0f, 0.0f);
+    if (mesh->shaderParams != params)
+    {
+        mesh->shaderParams = params;
+    }
+    const auto byte = [](float v)
+    { return static_cast<uint8_t>(std::lround(std::min(std::max(v, 0.0f), 1.0f) * 255.0f)); };
+    const Deki::Color colour(byte(blowing.towardX * 0.5f + 0.5f), byte(blowing.towardZ * 0.5f + 0.5f), 0, 255);
+    if (mesh->shaderColor.r != colour.r || mesh->shaderColor.g != colour.g)
+    {
+        mesh->shaderColor = colour;
+    }
+    Deki::Time::NoteTimeDrivenFrame();
+}
+
+const Deki3D::Mesh3D* PlacementComponent::ProvideMesh()
 {
     return Refresh() ? &m_Mesh : nullptr;
 }
 
-const Deki3D::Mesh3D* ScatterComponent::ProvideMeshSeen(const Deki3D::MeshView& view, float pixelsAcross)
+const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView& view, float pixelsAcross)
 {
-    DEKI_PROFILE_SCOPE_C("rendering", "Scatter levels of detail");
+    DEKI_PROFILE_SCOPE_C("rendering", "Placement levels of detail");
     (void)pixelsAcross;
     if (!Refresh())
     {
         return nullptr;
     }
+    SetUpMesh();
     // The squares in view, the nearest first: a GPU skips the pixels of far
     // objects already hidden by near ones drawn before them.
     std::vector<Near>& seen = m_Near;
@@ -510,7 +731,28 @@ const Deki3D::Mesh3D* ScatterComponent::ProvideMeshSeen(const Deki3D::MeshView& 
         {
             continue;
         }
-        const int level = (view.pixelsAtOne <= 0.0f || pixels >= kWholeFrom) ? 0 : pixels >= kCheaperFrom ? 1 : 2;
+        // A shadow map takes the mid model, or the cheapest level (the
+        // far model's panels stand on edge to a high sun and cast hardly
+        // any shadow); the mirror, at half size, the far model.
+        int level = view.shadow ? 1 : view.mirror ? kFarLevel : 0;
+        if (!view.shadow && !view.mirror && view.pixelsAtOne > 0.0f)
+        {
+            // The cheapest level whose error is under Pixel Error from the
+            // square's nearest point, where its objects are largest.
+            const float perMetre = view.pixelsAtOne / std::max(away, 1e-3f);
+            for (int cheaper = kCheaperLevels; cheaper >= 1; --cheaper)
+            {
+                if (square.error[cheaper - 1] * perMetre <= pixelError)
+                {
+                    level = cheaper;
+                    break;
+                }
+            }
+            if (square.hasFar && pixels < kFarFrom)
+            {
+                level = kFarLevel;
+            }
+        }
         seen.push_back(Near{ away, s, level });
     }
     std::sort(seen.begin(), seen.end(), [](const Near& a, const Near& b)
@@ -546,13 +788,13 @@ const Deki3D::Mesh3D* ScatterComponent::ProvideMeshSeen(const Deki3D::MeshView& 
     return &m_SeenMesh;
 }
 
-const Deki3D::Material3D* ScatterComponent::ProvideMaterials(uint16_t& outCount)
+const Deki3D::Material3D* PlacementComponent::ProvideMaterials(uint16_t& outCount)
 {
     outCount = Refresh() ? static_cast<uint16_t>(m_Materials.size()) : 0;
     return m_Materials.data();
 }
 
-uint32_t ScatterComponent::DrawnTriangles() const
+uint32_t PlacementComponent::DrawnTriangles() const
 {
     uint32_t triangles = 0;
     for (const Deki3D::Submesh3D& part : m_Seen)
@@ -562,4 +804,4 @@ uint32_t ScatterComponent::DrawnTriangles() const
     return triangles;
 }
 
-}  // namespace DekiScatter
+}  // namespace DekiPlacement

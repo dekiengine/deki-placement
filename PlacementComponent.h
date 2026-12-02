@@ -1,11 +1,12 @@
 #pragma once
 
-#include "DekiScatterAPI.h"
-#include "ScatterAsset.h"
+#include "DekiPlacementAPI.h"
+#include "PlacementAsset.h"
 
 #include "deki-3d/Mesh3D.h"
 #include "deki-3d/MeshAsset.h"
 #include "deki-3d/MeshSourceComponent.h"
+#include "deki-rendering/ShaderAsset.h"
 
 #include <deki/Vector.h>
 #include <deki/assets/AssetRef.h>
@@ -13,13 +14,14 @@
 #include <deki/reflection/Property.h>
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
-namespace DekiScatter
+namespace DekiPlacement
 {
 
-/// Draws models scattered over the ground: rocks, trees, fences, whatever
-/// was painted with the Objects brush of a Terrain. Put it on an object with
+/// Draws models placed over the ground: rocks, trees, fences, whatever
+/// was laid with the Place brush of a Terrain. Put it on an object with
 /// a Mesh, a child of the Terrain's object and unmoved, so its places are
 /// the ground's.
 ///
@@ -33,18 +35,27 @@ namespace DekiScatter
 /// Each object costs its model's corners again in memory, 36 bytes a corner,
 /// and its triangles' indices: a thousand rocks of 200 corners are 7 MB.
 DEKI_CATEGORY("3D")
-DEKI_DISPLAY_NAME("Scatter")
-DEKI_DESCRIPTION("Draws models scattered over the ground, painted with the Objects brush of a Terrain. Put it on an "
+DEKI_DISPLAY_NAME("Placement")
+DEKI_FORMER_NAME("DekiScatter::ScatterComponent")
+DEKI_DESCRIPTION("Draws models placed on the ground with the Place brush of a Terrain. Put it on an "
                  "object with a Mesh, a child of the Terrain's object.")
-class DEKI_SCATTER_API ScatterComponent : public Deki3D::MeshSourceComponent
+class DEKI_PLACEMENT_API PlacementComponent : public Deki3D::MeshSourceComponent
 {
 public:
-    ScatterComponent();
-    ~ScatterComponent() override;
+    PlacementComponent();
+    ~PlacementComponent() override;
 
-    DEKI_TOOLTIP("The objects: a .scatter file, painted with the Objects brush of the Terrain.")
+    DEKI_TOOLTIP("The objects: a .placement file, laid with the Place brush of the Terrain.")
     DEKI_EXPORT
-    Deki::AssetRef<ScatterAsset> scatter;
+    DEKI_RENAMED_FROM("scatter")
+    Deki::AssetRef<PlacementAsset> placement;
+
+    DEKI_TOOLTIP("How far, in pixels on the screen, an object's outline may stray from its whole model. Each "
+                 "object is drawn as cheaply as this allows at its distance, so a change of level does not show. "
+                 "Higher draws fewer triangles.")
+    DEKI_SLIDER(0.25, 16.0)
+    DEKI_EXPORT
+    float pixelError = 1.0f;
 
     DEKI_TOOLTIP("The farthest any object is drawn, in metres.")
     DEKI_UNIT(Distance)
@@ -58,6 +69,30 @@ public:
     DEKI_EXPORT
     float smallest = 6.0f;
 
+    DEKI_TOOLTIP("How hard the wind sways the objects, 0 to 1: their tops bend the way it blows, more in gusts that "
+                 "roll across the ground, and their feet stay put. For trees and tall plants; 0 for rocks. Drawn "
+                 "by the Sway Shader on the GPU.")
+    DEKI_SLIDER(0, 1)
+    DEKI_EXPORT
+    float wind = 0.0f;
+
+    DEKI_TOOLTIP("Which way the wind blows, in degrees round the vertical axis from +X, in a scene without a Sky: "
+                 "with one, the objects bend with its wind, the way the clouds go.")
+    DEKI_RANGE(-180, 180)
+    DEKI_VISIBLE_WHEN(wind, 1)
+    DEKI_EXPORT
+    float windDirection = 34.0f;
+
+    DEKI_TOOLTIP("The shader that sways the objects while Wind is over 0: this package's shaders/sway.shader, or "
+                 "your own copy.")
+    DEKI_EXPORT
+    Deki::AssetRef<DekiRendering::ShaderAsset> swayShader;
+
+    DEKI_TOOLTIP("The objects show in the water's reflection (the scene's mirror image). Off spares a small GPU "
+                 "drawing them a second time: the water then reflects the ground and the sky without them.")
+    DEKI_EXPORT
+    bool reflected = true;
+
     const Deki3D::Mesh3D* ProvideMesh() override;
     const Deki3D::Mesh3D* ProvideMeshSeen(const Deki3D::MeshView& view, float pixelsAcross) override;
     const Deki3D::Material3D* ProvideMaterials(uint16_t& outCount) override;
@@ -70,12 +105,13 @@ public:
     /// While a brush works: draws `live` (the editor's, kept alive by it) in
     /// place of the asset, and again whenever it changes. Null goes back to
     /// the asset.
-    void ShowEditing(const ScatterAsset* live);
+    void ShowEditing(const PlacementAsset* live);
 #endif
 
 private:
-    // The whole model, then its cheaper levels.
-    static constexpr int kLevels = 1 + kCheaperLevels;
+    // The whole model, then its cheaper levels, then its far model.
+    static constexpr int kFarLevel = 1 + kCheaperLevels;
+    static constexpr int kLevels = kFarLevel + 1;
 
     // One draw: a square's objects of one kind, in one of the model's
     // materials, at each level.
@@ -95,6 +131,10 @@ private:
         uint32_t firstBatch = 0;
         uint32_t batchCount = 0;
         float tallest = 0.0f;
+        // The most any of its objects' cheaper levels strays, in metres, a
+        // level each, and whether any of its kinds has a far model.
+        float error[kCheaperLevels] = {};
+        bool hasFar = false;
     };
 
     // A square a view draws: how far it is and at which level.
@@ -108,12 +148,17 @@ private:
     /// Makes the objects again when what they are made from has changed.
     /// False while there are none.
     bool Refresh();
-    bool Build(const ScatterAsset& asset);
-    const ScatterAsset* Asset();
+    bool Build(const PlacementAsset& asset);
+    /// Sets the Mesh beside it to sway the objects as Wind says, or not.
+    void SetUpMesh();
+    const PlacementAsset* Asset();
 
-    const ScatterAsset* m_Editing = nullptr;
+    const PlacementAsset* m_Editing = nullptr;
     // Each kind's model, kept loaded.
     std::vector<Deki::AssetRef<Deki3D::MeshAsset>> m_Models;
+    // And each kind's far and mid models, where it has them.
+    std::vector<Deki::AssetRef<Deki3D::MeshAsset>> m_FarModels;
+    std::vector<Deki::AssetRef<Deki3D::MeshAsset>> m_MidModels;
     uint64_t m_MadeOf = 0;  // what the mesh was made from; 0 for nothing
     uint32_t m_ObjectCount = 0;
 
@@ -123,10 +168,13 @@ private:
     Deki::Buffer<uint32_t> m_Indices;
     std::vector<Deki3D::Material3D> m_Materials;
     std::vector<Square> m_Squares;
+    // The materials of the kinds' whole models, where they lie in
+    // m_Materials (first, count): the ones Wind sways.
+    std::vector<std::pair<uint16_t, uint16_t>> m_Swaying;
     std::vector<Batch> m_Batches;
     std::vector<Deki3D::Submesh3D> m_All;   // every batch, whole
     std::vector<Deki3D::Submesh3D> m_Seen;  // what the last view draws
     std::vector<Near> m_Near;               // its squares, kept for their storage
 };
 
-}  // namespace DekiScatter
+}  // namespace DekiPlacement
