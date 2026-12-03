@@ -20,7 +20,7 @@
 namespace DekiPlacement
 {
 
-constexpr uint32_t kPlacementSourceVersion = 3;
+constexpr uint32_t kPlacementSourceVersion = 4;
 
 struct PlacementSourceKind
 {
@@ -40,6 +40,9 @@ struct PlacementSourceKind
     // farModel and midModel), by their GUIDs; empty for none.
     std::string farModel;
     std::string midModel;
+    // The pictures drawn in its place far off, in place of the far model
+    // (PlacementKind's farImpostor): an .impostor's GUID; empty for none.
+    std::string farImpostor;
 };
 
 struct PlacementSource

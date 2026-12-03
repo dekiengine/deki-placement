@@ -6,6 +6,7 @@
 #include "deki-3d/Mesh3D.h"
 #include "deki-3d/MeshAsset.h"
 #include "deki-3d/MeshSourceComponent.h"
+#include "deki-impostors/ImpostorAsset.h"
 #include "deki-rendering/ShaderAsset.h"
 
 #include <deki/Vector.h>
@@ -57,6 +58,12 @@ public:
     DEKI_EXPORT
     float pixelError = 1.0f;
 
+    DEKI_TOOLTIP("An object whose kind has a far model or impostor draws it once it is shorter than this many pixels on the "
+                 "screen. Higher draws far models nearer, for fewer triangles; 0 never draws them.")
+    DEKI_SLIDER(0, 256)
+    DEKI_EXPORT
+    float farFrom = 70.0f;
+
     DEKI_TOOLTIP("The farthest any object is drawn, in metres.")
     DEKI_UNIT(Distance)
     DEKI_RANGE(1, 100000)
@@ -87,6 +94,11 @@ public:
                  "your own copy.")
     DEKI_EXPORT
     Deki::AssetRef<DekiRendering::ShaderAsset> swayShader;
+
+    DEKI_TOOLTIP("The shader that draws the kinds' Far Impostors: deki-impostors' impostor.shader, or your own "
+                 "copy.")
+    DEKI_EXPORT
+    Deki::AssetRef<DekiRendering::ShaderAsset> impostorShader;
 
     DEKI_TOOLTIP("The objects show in the water's reflection (the scene's mirror image). Off spares a small GPU "
                  "drawing them a second time: the water then reflects the ground and the sky without them.")
@@ -152,13 +164,18 @@ private:
     /// Sets the Mesh beside it to sway the objects as Wind says, or not.
     void SetUpMesh();
     const PlacementAsset* Asset();
+    /// The impostor shader, where this build draws cards (on a GPU).
+    const DekiRendering::ShaderAsset* CardShader();
+    /// `kind`'s far impostor, loaded, where `shader` draws it.
+    const DekiImpostors::ImpostorAsset* FarImpostor(uint32_t kind, const DekiRendering::ShaderAsset* shader);
 
     const PlacementAsset* m_Editing = nullptr;
     // Each kind's model, kept loaded.
     std::vector<Deki::AssetRef<Deki3D::MeshAsset>> m_Models;
-    // And each kind's far and mid models, where it has them.
+    // And each kind's far and mid models and far impostor, where it has them.
     std::vector<Deki::AssetRef<Deki3D::MeshAsset>> m_FarModels;
     std::vector<Deki::AssetRef<Deki3D::MeshAsset>> m_MidModels;
+    std::vector<Deki::AssetRef<DekiImpostors::ImpostorAsset>> m_FarImpostors;
     uint64_t m_MadeOf = 0;  // what the mesh was made from; 0 for nothing
     uint32_t m_ObjectCount = 0;
 

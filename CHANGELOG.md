@@ -6,6 +6,14 @@ Notable changes to `deki-placement`. Engine and editor changes are in the
 ## Unreleased
 
 ### Changed
+- **Far shadows from the far look**: into the sun's far map (deki-3d) each
+  square casts with its far impostor, or its far model where it has none,
+  so a forest far off shades the ground without drawing its whole trees.
+  Its objects stand on the ground (`Mesh3D::standsOnGround`): drawn nearer
+  the sun by the far map's wider bias, so a far tree is not lifted out of
+  its own shadow.
+- **Far From**, a setting: how few pixels tall an object is on the screen
+  when it takes its far model (70, as before; 0 for never). It was fixed.
 - **Levels of detail by how far they stray, not by size**: a square of
   objects is drawn at the cheapest level whose outline strays from the
   whole model by no more than **Pixel Error** pixels (a new setting, 1 by
@@ -37,6 +45,19 @@ Notable changes to `deki-placement`. Engine and editor changes are in the
   from it a whole forest jumped.
 
 ### Added
+- **Far Impostor, a kind's**: pictures of its model from all round it and
+  above (a deki-impostors `.impostor`), drawn in an object's place once it
+  is under Far From pixels tall, in place of the far model: one card an
+  object, facing the eye, lit pixel by pixel as the model is, with the
+  sun's shadow on it. **Bake Far Impostor** in the Place brush pictures the
+  kind's model into `assets/impostors/<model>.impostor`; **Pick** takes one
+  made before, and placement_paint's `farImpostor` sets it. A build ships
+  it with the kind's models. Drawn on a GPU; a build without one draws the
+  far model. The `.placement` file is version 4 and the baked file version
+  5; older ones still load. On the RG40XX H a meadow of trees with
+  impostors far off draws 16k triangles and takes 27.2 ms a frame, against
+  30.9 ms drawn whole; far off, the cards are within about 1% of the whole
+  trees' colour.
 - **Reflected**, on a Placement: off keeps its objects out of the water's
   reflection. On the RG40XX H the lake valley's trees cost 15 to 24 ms a
   frame drawn again in the lake's mirror image.

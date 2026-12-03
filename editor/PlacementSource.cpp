@@ -141,12 +141,14 @@ struct SourceKind
     uint8_t randomTurn = 0;
     uint8_t padding[3] = {};
     char farModel[kGuidChars] = {};  // version 2 on
-    char midModel[kGuidChars] = {};  // version 3 on
+    char midModel[kGuidChars] = {};     // version 3 on
+    char farImpostor[kGuidChars] = {};  // version 4 on
 };
-// Version 1's kind: the same without the far and mid models; version 2's
-// without the mid.
-constexpr size_t kSourceKindV1 = sizeof(SourceKind) - 2 * kGuidChars;
-constexpr size_t kSourceKindV2 = sizeof(SourceKind) - kGuidChars;
+// Version 1's kind: the same without the far and mid models and the far
+// impostor; version 2's without the last two, version 3's without the last.
+constexpr size_t kSourceKindV1 = sizeof(SourceKind) - 3 * kGuidChars;
+constexpr size_t kSourceKindV2 = sizeof(SourceKind) - 2 * kGuidChars;
+constexpr size_t kSourceKindV3 = sizeof(SourceKind) - kGuidChars;
 
 }  // namespace
 
@@ -207,7 +209,8 @@ bool PlacementSource::Valid() const
     {
         if (kind.model.size() >= static_cast<size_t>(kGuidChars) ||
             kind.farModel.size() >= static_cast<size_t>(kGuidChars) ||
-            kind.midModel.size() >= static_cast<size_t>(kGuidChars))
+            kind.midModel.size() >= static_cast<size_t>(kGuidChars) ||
+            kind.farImpostor.size() >= static_cast<size_t>(kGuidChars))
         {
             return false;
         }
@@ -250,6 +253,7 @@ bool EncodePlacementSource(const PlacementSource& source, std::vector<uint8_t>& 
         record.randomTurn = kind.randomTurn ? 1 : 0;
         std::memcpy(record.farModel, kind.farModel.data(), kind.farModel.size());
         std::memcpy(record.midModel, kind.midModel.data(), kind.midModel.size());
+        std::memcpy(record.farImpostor, kind.farImpostor.data(), kind.farImpostor.size());
         std::memcpy(at, &record, sizeof(record));
         at += sizeof(record);
     }
@@ -277,6 +281,7 @@ bool DecodePlacementSource(const uint8_t* data, size_t size, PlacementSource& ou
     }
     const size_t kindBytes = header.version == 1   ? kSourceKindV1
                              : header.version == 2 ? kSourceKindV2
+                             : header.version == 3 ? kSourceKindV3
                                                    : sizeof(SourceKind);
     const uint64_t bytes = sizeof(header) + static_cast<uint64_t>(header.kindCount) * kindBytes +
                            static_cast<uint64_t>(header.placementCount) * sizeof(PlacedObject);
@@ -294,6 +299,7 @@ bool DecodePlacementSource(const uint8_t* data, size_t size, PlacementSource& ou
         record.model[kGuidChars - 1] = 0;
         record.farModel[kGuidChars - 1] = 0;
         record.midModel[kGuidChars - 1] = 0;
+        record.farImpostor[kGuidChars - 1] = 0;
         PlacementSourceKind kind;
         kind.model = record.model;
         kind.sizeMin = record.sizeMin;
@@ -304,6 +310,7 @@ bool DecodePlacementSource(const uint8_t* data, size_t size, PlacementSource& ou
         kind.randomTurn = record.randomTurn != 0;
         kind.farModel = record.farModel;
         kind.midModel = record.midModel;
+        kind.farImpostor = record.farImpostor;
         out.kinds.push_back(kind);
     }
     out.placements.resize(header.placementCount);
@@ -409,6 +416,8 @@ bool BakePlacement(const PlacementSource& source, const ModelReader* models, Pla
                     std::min(from.farModel.size(), static_cast<size_t>(kGuidChars - 1)));
         std::memcpy(kind.midModel, from.midModel.data(),
                     std::min(from.midModel.size(), static_cast<size_t>(kGuidChars - 1)));
+        std::memcpy(kind.farImpostor, from.farImpostor.data(),
+                    std::min(from.farImpostor.size(), static_cast<size_t>(kGuidChars - 1)));
         kind.lean = from.lean;
         kind.sink = from.sink;
         ModelGeometry model;

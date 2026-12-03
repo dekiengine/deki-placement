@@ -92,7 +92,10 @@ low-poly ones are, gets little cheaper or not at all: then it has one cheaper
 level or none, and is drawn as it is. `placement_info` tells each kind's
 triangles at every level and how far each level strays (`levelErrors`).
 
-There are no impostors yet: a far tree is its cheapest level, not a card.
+A kind's Far Impostor, pictures of its model from all round it (deki-impostors),
+is drawn in an object's place once it is under Far From pixels tall: one card
+an object, lit as the model is. Without one, a kind's Far Model is drawn
+there, and without that its cheapest level.
 
 ## Cost
 

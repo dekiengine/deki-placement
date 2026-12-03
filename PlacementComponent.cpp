@@ -2,6 +2,7 @@
 
 #include "deki-3d/Mesh3DBackend.h"  // NextRevision
 #include "deki-3d/MeshComponent.h"
+#include "deki-impostors/ImpostorCards.h"
 #include "deki-terrain/TerrainComponent.h"
 
 #include <deki/Object.h>
@@ -20,10 +21,6 @@ namespace DekiPlacement
 namespace
 {
 
-// An object is drawn as its far model, where its kind has one, once shorter
-// than this many pixels. Its cheaper levels go by how far they stray from
-// the whole model (Pixel Error).
-constexpr float kFarFrom = 70.0f;
 // A mid model is made to keep the whole model's outline: taken as straying
 // this share of the model's height.
 constexpr float kMidError = 0.01f;
@@ -126,7 +123,19 @@ struct KindModel
     uint16_t farFirstMaterial = 0;
     const Deki3D::Mesh3D* mid = nullptr;
     uint16_t midFirstMaterial = 0;
+    // Its far impostor, or null, and its cards' material: drawn far off in
+    // place of the far model.
+    const DekiImpostors::ImpostorAsset* cards = nullptr;
+    uint16_t cardMaterial = 0;
 };
+
+/// Whether this build draws impostor cards: their shader runs on a GPU.
+constexpr bool kDrawsCards =
+#ifdef DEKI_CAPABILITY_OPENGL
+    true;
+#else
+    false;
+#endif
 
 /// Whether the box from `low` to `high` is all off one side of the view.
 bool OutOfView(const Deki::Mat4& m, const Deki::Vector3& low, const Deki::Vector3& high)
@@ -154,6 +163,7 @@ PlacementComponent::PlacementComponent()
 {
     // This package's sway.shader (its GUID comes from its path in the package).
     swayShader.guid = "f348b78b-9bf4-a16b-083d-ac6142d89f37";
+    impostorShader.guid = DekiImpostors::kCardShaderGuid;
     m_Mesh.layout = Deki3D::LayoutPNTC();
     m_Mesh.indexBytes = 4;
 }
@@ -167,6 +177,21 @@ void PlacementComponent::ShowEditing(const PlacementAsset* live)
     m_MadeOf = 0;
 }
 #endif
+
+const DekiRendering::ShaderAsset* PlacementComponent::CardShader()
+{
+    return kDrawsCards && impostorShader.HasGuid() ? impostorShader.Get() : nullptr;
+}
+
+const DekiImpostors::ImpostorAsset* PlacementComponent::FarImpostor(uint32_t kind, const DekiRendering::ShaderAsset* shader)
+{
+    if (!shader || kind >= m_FarImpostors.size() || !m_FarImpostors[kind].HasGuid())
+    {
+        return nullptr;
+    }
+    const DekiImpostors::ImpostorAsset* cards = m_FarImpostors[kind].Get();
+    return cards && cards->Valid() ? cards : nullptr;
+}
 
 const PlacementAsset* PlacementComponent::Asset()
 {
@@ -189,18 +214,21 @@ bool PlacementComponent::Refresh()
     }
     // The models, by their GUIDs.
     if (m_Models.size() != asset->KindCount() || m_FarModels.size() != asset->KindCount() ||
-        m_MidModels.size() != asset->KindCount())
+        m_MidModels.size() != asset->KindCount() || m_FarImpostors.size() != asset->KindCount())
     {
         m_Models.assign(asset->KindCount(), {});
         m_FarModels.assign(asset->KindCount(), {});
         m_MidModels.assign(asset->KindCount(), {});
+        m_FarImpostors.assign(asset->KindCount(), {});
     }
+    const DekiRendering::ShaderAsset* cardShader = CardShader();
     DekiTerrain::TerrainComponent* terrain = TerrainOf(GetOwner());
     uint64_t made = 14695981039346656037ull;
     made = PlacementMixed(made, asset);
     made = PlacementMixed(made, asset->Revision());
     made = PlacementMixed(made, terrain);
     made = PlacementMixed(made, terrain ? terrain->Revision() : 0u);
+    made = PlacementMixed(made, cardShader);
     for (uint32_t k = 0; k < asset->KindCount(); ++k)
     {
         if (m_Models[k].guid != asset->Kind(k).model)
@@ -230,6 +258,14 @@ bool PlacementComponent::Refresh()
         mid = mid && mid->Valid() ? mid : nullptr;
         made = PlacementMixed(made, mid);
         made = PlacementMixed(made, mid ? mid->View().revision : 0u);
+        if (m_FarImpostors[k].guid != asset->Kind(k).farImpostor)
+        {
+            m_FarImpostors[k] = {};
+            m_FarImpostors[k].guid = asset->Kind(k).farImpostor;
+        }
+        const DekiImpostors::ImpostorAsset* cards = FarImpostor(k, cardShader);
+        made = PlacementMixed(made, cards);
+        made = PlacementMixed(made, cards ? cards->Pictures().revision : 0u);
     }
     if (made == m_MadeOf)
     {
@@ -268,8 +304,17 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
         kind.height = kind.mesh->boundsMax.y - kind.mesh->boundsMin.y;
         m_Materials.insert(m_Materials.end(), model->Materials(), model->Materials() + model->MaterialCount());
         m_Swaying.emplace_back(kind.firstMaterial, static_cast<uint16_t>(model->MaterialCount()));
+        // Far off: its impostor, where this build draws one, else its far model.
+        const DekiRendering::ShaderAsset* cardShader = CardShader();
+        const DekiImpostors::ImpostorAsset* cards = FarImpostor(k, cardShader);
         const Deki3D::MeshAsset* far = m_FarModels[k].HasGuid() ? m_FarModels[k].Get() : nullptr;
-        if (far && far->Valid() && far->View().submeshCount > 0)
+        if (cards)
+        {
+            kind.cards = cards;
+            kind.cardMaterial = static_cast<uint16_t>(m_Materials.size());
+            m_Materials.push_back(DekiImpostors::CardMaterial(*cards, cardShader, DekiImpostors::CardLook{}));
+        }
+        else if (far && far->Valid() && far->View().submeshCount > 0)
         {
             kind.far = &far->View();
             kind.farFirstMaterial = static_cast<uint16_t>(m_Materials.size());
@@ -363,6 +408,8 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
             kind.mesh->vertexCount + (kind.far ? kind.far->vertexCount : 0u) + (kind.mid ? kind.mid->vertexCount : 0u);
         indexCount +=
             kind.mesh->indexCount + (kind.far ? kind.far->indexCount : 0u) + (kind.mid ? kind.mid->indexCount : 0u);
+        vertexCount += kind.cards ? DekiImpostors::kCardCorners : 0u;
+        indexCount += kind.cards ? DekiImpostors::kCardIndices : 0u;
         for (int level = 0; kind.cheaper && level < kCheaperLevels; ++level)
         {
             for (uint32_t s = 0; s < kind.mesh->submeshCount; ++s)
@@ -392,6 +439,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
     std::vector<uint32_t> firstVertex;
     std::vector<uint32_t> firstFarVertex;
     std::vector<uint32_t> firstMidVertex;
+    std::vector<uint32_t> firstCardVertex;
     int lastSquare = -1;
     for (size_t run = 0; run < order.size();)
     {
@@ -421,6 +469,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
         firstVertex.clear();
         firstFarVertex.clear();
         firstMidVertex.clear();
+        firstCardVertex.clear();
         for (size_t o = run; o < end; ++o)
         {
             const PlacedObject& p = placements[order[o]];
@@ -494,12 +543,27 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                     place(*kind.far, v);
                 }
             }
+            if (kind.cards)
+            {
+                // One card, at the object's own place, turn and size: the
+                // shader lays it out facing the eye.
+                const DekiImpostors::ImpostorShape& shape = kind.cards->Shape();
+                DekiImpostors::ImpostorCard card;
+                card.place = origin;
+                card.turn = DekiImpostors::CardTurn::FromAxes(right, up, forward);
+                card.size = p.size;
+                firstCardVertex.push_back(vertex);
+                DekiImpostors::WriteCard(shape, card, &m_Vertices[vertex]);
+                // Its corners all lie at the object's middle: the square's
+                // box is the model's, which the card covers on the screen.
+                vertex += DekiImpostors::kCardCorners;
+            }
             into.tallest = std::max(into.tallest, kind.height * p.size);
             for (int level = 0; level < kCheaperLevels; ++level)
             {
                 into.error[level] = std::max(into.error[level], kind.error[level] * p.size);
             }
-            into.hasFar = into.hasFar || kind.far != nullptr;
+            into.hasFar = into.hasFar || kind.far != nullptr || kind.cards != nullptr;
         }
 
         // The indices: a batch a material of the model, each level's of
@@ -539,9 +603,11 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                 }
                 batch.count[level] = index - batch.first[level];
             }
-            // Far off: the far model in its place, else the cheapest level.
-            batch.first[kFarLevel] = kind.far ? index : batch.first[kFarLevel - 1];
-            batch.count[kFarLevel] = kind.far ? 0u : batch.count[kFarLevel - 1];
+            // Far off: the far model or impostor in its place, else the
+            // cheapest level.
+            const bool standsIn = kind.far || kind.cards;
+            batch.first[kFarLevel] = standsIn ? index : batch.first[kFarLevel - 1];
+            batch.count[kFarLevel] = standsIn ? 0u : batch.count[kFarLevel - 1];
             m_Batches.push_back(batch);
         }
         // The mid model's batches: in between, and far off too where there
@@ -561,7 +627,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
             }
             for (int level = 0; level < kLevels; ++level)
             {
-                const bool drawn = level > 0 && (level < kFarLevel || !kind.far);
+                const bool drawn = level > 0 && (level < kFarLevel || (!kind.far && !kind.cards));
                 batch.first[level] = first;
                 batch.count[level] = drawn ? index - first : 0u;
             }
@@ -585,6 +651,25 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                 {
                     m_Indices[index++] = first + kind.far->IndexAt(part.firstIndex + i);
                 }
+            }
+            batch.count[kFarLevel] = index - batch.first[kFarLevel];
+            m_Batches.push_back(batch);
+        }
+        // The impostor's cards: drawn far off only, the run's in one batch.
+        if (kind.cards)
+        {
+            Batch batch;
+            batch.material = kind.cardMaterial;
+            for (int level = 0; level < kFarLevel; ++level)
+            {
+                batch.first[level] = index;
+                batch.count[level] = 0;
+            }
+            batch.first[kFarLevel] = index;
+            for (uint32_t first : firstCardVertex)
+            {
+                DekiImpostors::WriteCardIndices(first, &m_Indices[index]);
+                index += DekiImpostors::kCardIndices;
             }
             batch.count[kFarLevel] = index - batch.first[kFarLevel];
             m_Batches.push_back(batch);
@@ -733,8 +818,14 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
         }
         // A shadow map takes the mid model, or the cheapest level (the
         // far model's panels stand on edge to a high sun and cast hardly
-        // any shadow); the mirror, at half size, the far model.
-        int level = view.shadow ? 1 : view.mirror ? kFarLevel : 0;
+        // any shadow); the sun's far map, a metre or two a texel, the far
+        // model or impostor (a card faces the light), else the cheapest
+        // level; the mirror, at half size, the far model (with Far From at
+        // 0, the cheapest level before it).
+        int level = view.farShadow ? (square.hasFar ? kFarLevel : kFarLevel - 1)
+                    : view.shadow  ? 1
+                    : view.mirror  ? (farFrom > 0.0f ? kFarLevel : kFarLevel - 1)
+                                   : 0;
         if (!view.shadow && !view.mirror && view.pixelsAtOne > 0.0f)
         {
             // The cheapest level whose error is under Pixel Error from the
@@ -748,7 +839,8 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
                     break;
                 }
             }
-            if (square.hasFar && pixels < kFarFrom)
+            // Its far model once shorter than Far From.
+            if (square.hasFar && pixels < farFrom)
             {
                 level = kFarLevel;
             }
@@ -783,6 +875,9 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
         return nullptr;
     }
     m_SeenMesh = m_Mesh;
+    // Trees and rocks on the ground: a wide shadow map draws them nearer the
+    // sun, so far ones still shade the ground round them.
+    m_SeenMesh.standsOnGround = true;
     m_SeenMesh.submeshes = m_Seen.data();
     m_SeenMesh.submeshCount = static_cast<uint16_t>(m_Seen.size());
     return &m_SeenMesh;

@@ -67,7 +67,8 @@ bool PlacementAsset::Sound() const
         const PlacementKind& kind = m_Kinds[k];
         const uint64_t ranges = static_cast<uint64_t>(kind.submeshCount) * kCheaperLevels;
         if (kind.model[kGuidChars - 1] != 0 || kind.farModel[kGuidChars - 1] != 0 ||
-            kind.midModel[kGuidChars - 1] != 0 || kind.firstRange + ranges > m_Ranges.Count())
+            kind.midModel[kGuidChars - 1] != 0 || kind.farImpostor[kGuidChars - 1] != 0 ||
+            kind.firstRange + ranges > m_Ranges.Count())
         {
             return false;
         }
@@ -169,10 +170,12 @@ bool PlacementAsset::LoadFromMemory(const uint8_t* data, size_t size)
     {
         return Fail("not a baked placement of this version");
     }
-    // Version 1: kinds without far models; 2: without mid models.
+    // Version 1: kinds without far models; 2: without mid models; 3 and 4:
+    // without far impostors.
     const bool first = header.version == 1;
     const size_t kindBytes = first                 ? sizeof(PlacementKindV1)
-                             : header.version == 2 ? sizeof(PlacementKind) - kGuidChars
+                             : header.version == 2 ? sizeof(PlacementKind) - 2 * kGuidChars
+                             : header.version < 5  ? sizeof(PlacementKind) - kGuidChars
                                                    : sizeof(PlacementKind);
     const uint64_t bytes = sizeof(header) + static_cast<uint64_t>(header.kindCount) * kindBytes +
                            static_cast<uint64_t>(header.placementCount) * sizeof(PlacedObject) +

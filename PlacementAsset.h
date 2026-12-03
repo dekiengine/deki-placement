@@ -5,8 +5,8 @@
 //
 //   the kinds       each a model, by its GUID, with how it sits on the
 //                   ground and its cheaper levels of detail, and a mid
-//                   and a far model of its own drawn in its place further
-//                   off (optional)
+//                   and a far model or impostor of its own drawn in its
+//                   place further off (optional)
 //   the placements  where each object is, how it is turned and how large,
 //                   and which kind it is
 //   the levels      each kind's model drawn with fewer triangles, as lists
@@ -27,8 +27,8 @@
 namespace DekiPlacement
 {
 
-// 4: each kind's levels' error
-constexpr uint32_t kPlacementAssetVersion = 4;
+// 5: each kind's far impostor
+constexpr uint32_t kPlacementAssetVersion = 5;
 /// A model's GUID with its end.
 constexpr int kGuidChars = 40;
 /// The cheaper levels a kind has besides its whole model.
@@ -61,6 +61,10 @@ struct PlacementKind
     // A model drawn in its place in between, in place of its cheaper levels:
     // a lighter version with the same outline. Empty for none.
     char midModel[kGuidChars] = {};
+    // Pictures of the model (an .impostor of deki-impostors) drawn in its
+    // place far off, in place of the far model: one card an object, lit as
+    // the model is from any side. Empty for none.
+    char farImpostor[kGuidChars] = {};
 };
 
 struct PlacedObject

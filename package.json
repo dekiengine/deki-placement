@@ -6,11 +6,15 @@
     "transform_3d"
   ],
   "buildDefine": "DEKI_PACKAGE_PLACEMENT",
+  "capabilityDefines": [
+    "opengl"
+  ],
   "requires": [
     "deki-rendering",
     "deki-2d",
     "deki-3d",
-    "deki-terrain"
+    "deki-terrain",
+    "deki-impostors"
   ],
   "features": [
     {

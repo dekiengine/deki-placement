@@ -21,6 +21,8 @@
 #include "../PlacementComponent.h"
 
 #include "deki-3d/MeshAsset.h"
+#include "deki-impostors/ImpostorAsset.h"
+#include "deki-impostors/editor/ImpostorModelBake.h"
 #include "deki-terrain/TerrainComponent.h"
 #include "deki-terrain/editor/TerrainBrush.h"
 
@@ -390,6 +392,46 @@ public:
                 m_Unsaved = true;
             }
         }
+        {
+            const std::string cardsPath = AssetDatabase::GUIDToAssetPath(kind.farImpostor);
+            const std::string cardsName =
+                kind.farImpostor.empty() ? std::string(Tr("(none)")) : fs::path(cardsPath).stem().string();
+            ui.ValueText((std::string(Tr("Far Impostor")) + ": " + cardsName).c_str());
+            if (ui.Button(TrLabel("Bake Far Impostor")))
+            {
+                // Pictures of the kind's model, from all round it, into
+                // assets/impostors/<model>.impostor: baked over as it changes.
+                DekiImpostors::ModelBake bake;
+                m_Error.clear();
+                if (DekiImpostors::BakeModelImpostor(ground.projectPath, kind.model, bake, m_Error))
+                {
+                    kind.farImpostor = bake.guid;
+                    m_Unsaved = true;
+                }
+            }
+            ui.SameLine();
+            if (ui.Button(TrLabel("Pick")))
+            {
+                std::string none;
+                m_Picker.Open("placementFarImpostor", {}, AssetFilterType::All, none,
+                              DekiImpostors::ImpostorAsset::kAssetTypeName);
+            }
+            if (!kind.farImpostor.empty())
+            {
+                ui.SameLine();
+                if (ui.Button(TrLabel("Clear")))
+                {
+                    kind.farImpostor.clear();
+                    m_Unsaved = true;
+                }
+            }
+            std::string cardsPicked;
+            if (m_Picker.Draw("placementFarImpostor", cardsPicked) && !cardsPicked.empty())
+            {
+                kind.farImpostor = GuidOf(cardsPicked);
+                m_Unsaved = true;
+            }
+        }
         kind.sizeMax = std::max(kind.sizeMax, kind.sizeMin);
         m_Unsaved |= changed;
         if (m_Unsaved && !ui.IsMouseDown(0) && !m_Stroking)
@@ -401,9 +443,10 @@ public:
         ui.ValueText((std::to_string(m_Source.placements.size()) + " " + Tr("objects")).c_str());
         ui.Hint(Tr("Drag over the ground to lay objects of the marked kind, none nearer another than Spacing; "
                    "Strength is how fast. With Shift, takes out every object under the brush. Lean tips an object "
-                   "with the slope it is on, as a rock lies; Sink sets it into the ground. A Far Model is drawn in "
-                   "an object's place once it is a few dozen pixels tall: an impostor, a few flat panels cut to the "
-                   "model's outline, so a far forest costs little."));
+                   "with the slope it is on, as a rock lies; Sink sets it into the ground. A Far Impostor or Far "
+                   "Model is drawn in an object's place once it is a few dozen pixels tall, so a far forest costs "
+                   "little: the impostor is pictures of the model from all round it, one card an object, lit as "
+                   "the model is; a far model is a few flat panels cut to its outline."));
         ShowError();
     }
 
@@ -684,6 +727,7 @@ public:
 "sink":{"type":"number","description":"How far they are set into the ground, as a share of their height"},
 "farModel":{"type":"string","description":"Sets the kind's: a model drawn in its place far off (GUID or project path; empty for none)"},
 "midModel":{"type":"string","description":"Sets the kind's: a lighter model with the same outline drawn in its place in between (GUID or project path; empty for none)"},
+"farImpostor":{"type":"string","description":"Sets the kind's: an .impostor drawn in its place far off, in place of the far model (GUID or project path; empty for none). bake_impostor with model makes one"},
 "remove":{"type":"boolean"}},
 "required":["path","x","z","radius"]})JSON";
     }
@@ -758,6 +802,17 @@ public:
                     (laid.farModel.empty() || !ReadModel(context.projectPath, laid.farModel, farGeometry)))
                 {
                     error = far + " is not a model of the project";
+                    return false;
+                }
+            }
+            if (args.contains("farImpostor") && args["farImpostor"].is_string())
+            {
+                const std::string cards = args["farImpostor"].get<std::string>();
+                laid.farImpostor = cards.empty() ? std::string() : GuidOf(cards);
+                if (!cards.empty() && (laid.farImpostor.empty() || fs::path(AssetDatabase::GUIDToAssetPath(
+                                                                       laid.farImpostor)).extension() != ".impostor"))
+                {
+                    error = cards + " is not an impostor of the project";
                     return false;
                 }
             }
@@ -862,7 +917,10 @@ public:
                                   { "sizeMin", kind.sizeMin },
                                   { "sizeMax", kind.sizeMax },
                                   { "lean", kind.lean },
-                                  { "sink", kind.sink } });
+                                  { "sink", kind.sink },
+                                  { "farModel", AssetDatabase::GUIDToAssetPath(kind.farModel) },
+                                  { "midModel", AssetDatabase::GUIDToAssetPath(kind.midModel) },
+                                  { "farImpostor", AssetDatabase::GUIDToAssetPath(kind.farImpostor) } });
         }
         resultJson = json{ { "objects", source.placements.size() }, { "kinds", kinds } }.dump();
         return true;
@@ -892,11 +950,11 @@ std::vector<std::string> ModelsOf(const std::string& absolutePath)
     std::string error;
     if (LoadPlacement(absolutePath, source, error))
     {
-        // Its far and mid models too: a build without them draws every
-        // object whole at any distance.
+        // Its far and mid models and far impostors too: a build without them
+        // draws every object whole at any distance.
         for (const PlacementSourceKind& kind : source.kinds)
         {
-            for (const std::string* guid : { &kind.model, &kind.farModel, &kind.midModel })
+            for (const std::string* guid : { &kind.model, &kind.farModel, &kind.midModel, &kind.farImpostor })
             {
                 if (!guid->empty())
                 {
