@@ -132,6 +132,21 @@ private:
         uint32_t first[kLevels] = {};
         uint32_t count[kLevels] = {};
         uint16_t material = 0;
+        // How tall its tallest object is: a batch smaller on the screen than
+        // Smallest is left out, though its square is drawn.
+        float tallest = 0.0f;
+        // A far model's or impostor's: drawn far off only, with the other
+        // far squares' of its material (StandIn).
+        bool standIn = false;
+    };
+
+    // A square's far models and impostors in one material: their indices
+    // again, laid material by material and square by square, so the far
+    // squares in view that follow each other draw as one.
+    struct StandIn
+    {
+        uint32_t first = 0;
+        uint32_t count = 0;
     };
 
     // A square of ground: its batches, the box round its objects, and how
@@ -189,9 +204,12 @@ private:
     // m_Materials (first, count): the ones Wind sways.
     std::vector<std::pair<uint16_t, uint16_t>> m_Swaying;
     std::vector<Batch> m_Batches;
-    std::vector<Deki3D::Submesh3D> m_All;   // every batch, whole
-    std::vector<Deki3D::Submesh3D> m_Seen;  // what the last view draws
-    std::vector<Near> m_Near;               // its squares, kept for their storage
+    std::vector<Deki3D::Submesh3D> m_All;      // every batch, whole
+    std::vector<Deki3D::Submesh3D> m_Seen;     // what the last view draws
+    std::vector<uint16_t> m_StandInMaterials;  // the materials far models and impostors draw in
+    std::vector<StandIn> m_StandIns;           // a square each, material after material
+    std::vector<uint32_t> m_FarSeen;           // the squares the last view draws far off
+    std::vector<Near> m_Near;                  // its squares, kept for their storage
 };
 
 }  // namespace DekiPlacement

@@ -397,19 +397,26 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                   return ka < kb || (ka == kb && a < b);
               });
 
-    // How much there is to make.
+    // How much there is to make. The far models' and impostors' corners go
+    // after every whole and mid model's, square by square: a draw of far
+    // squares that follow each other then reads corners close together. Laid
+    // among the whole models', one such draw spanned most of the corners,
+    // and a Mali GPU keeps room for every corner in a draw's span: hundreds
+    // of megabytes looking over a forest, and the handheld ran out.
     uint64_t vertexCount = 0;
+    uint64_t standInVertexCount = 0;
     uint64_t indexCount = 0;
     for (uint32_t p : order)
     {
         const uint32_t k = placements[p].kind;
         const KindModel& kind = kinds[k];
-        vertexCount +=
-            kind.mesh->vertexCount + (kind.far ? kind.far->vertexCount : 0u) + (kind.mid ? kind.mid->vertexCount : 0u);
+        vertexCount += kind.mesh->vertexCount + (kind.mid ? kind.mid->vertexCount : 0u);
+        standInVertexCount += (kind.far ? kind.far->vertexCount : 0u) + (kind.cards ? DekiImpostors::kCardCorners : 0u);
         indexCount +=
             kind.mesh->indexCount + (kind.far ? kind.far->indexCount : 0u) + (kind.mid ? kind.mid->indexCount : 0u);
-        vertexCount += kind.cards ? DekiImpostors::kCardCorners : 0u;
         indexCount += kind.cards ? DekiImpostors::kCardIndices : 0u;
+        // The far model's and impostor's again, material by material.
+        indexCount += (kind.far ? kind.far->indexCount : 0u) + (kind.cards ? DekiImpostors::kCardIndices : 0u);
         for (int level = 0; kind.cheaper && level < kCheaperLevels; ++level)
         {
             for (uint32_t s = 0; s < kind.mesh->submeshCount; ++s)
@@ -418,8 +425,8 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
             }
         }
     }
-    if (order.empty() || vertexCount > 0xFFFFFFFFull || indexCount > 0xFFFFFFFFull ||
-        !m_Vertices.Allocate(static_cast<size_t>(vertexCount), Deki::Memory::External) ||
+    if (order.empty() || vertexCount + standInVertexCount > 0xFFFFFFFFull || indexCount > 0xFFFFFFFFull ||
+        !m_Vertices.Allocate(static_cast<size_t>(vertexCount + standInVertexCount), Deki::Memory::External) ||
         !m_Indices.Allocate(static_cast<size_t>(indexCount), Deki::Memory::External))
     {
         m_Vertices.Reset();
@@ -431,6 +438,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
     m_Batches.clear();
     m_All.clear();
     uint32_t vertex = 0;
+    uint32_t standInVertex = static_cast<uint32_t>(vertexCount);
     uint32_t index = 0;
     Deki::Vector3 low(1e30f, 1e30f, 1e30f);
     Deki::Vector3 high(-1e30f, -1e30f, -1e30f);
@@ -466,6 +474,8 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
         Square& into = m_Squares.back();
 
         // The corners, each object's stood on the ground.
+        const size_t runFirstBatch = m_Batches.size();
+        float runTallest = 0.0f;
         firstVertex.clear();
         firstFarVertex.clear();
         firstMidVertex.clear();
@@ -487,10 +497,10 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
             right = (right - up * right.Dot(up)).Normalized();
             const Deki::Vector3 forward = right.Cross(up);
             const Deki::Vector3 origin(p.x, ground - sits.sink * p.size * kind.height, p.z);
-            const auto place = [&](const Deki3D::Mesh3D& model, uint32_t v)
+            const auto place = [&](const Deki3D::Mesh3D& model, uint32_t v, uint32_t& next)
             {
                 const uint8_t* from = static_cast<const uint8_t*>(model.VertexAt(v));
-                Deki3D::VertexPNTC& to = m_Vertices[vertex++];
+                Deki3D::VertexPNTC& to = m_Vertices[next++];
                 Deki::Vector3 at;
                 std::memcpy(&at, from + model.layout.positionOffset, sizeof(at));
                 to.position = origin + (right * at.x + up * at.y + forward * at.z) * p.size;
@@ -525,22 +535,22 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
             firstVertex.push_back(vertex);
             for (uint32_t v = 0; v < mesh.vertexCount; ++v)
             {
-                place(mesh, v);
+                place(mesh, v, vertex);
             }
             if (kind.mid)
             {
                 firstMidVertex.push_back(vertex);
                 for (uint32_t v = 0; v < kind.mid->vertexCount; ++v)
                 {
-                    place(*kind.mid, v);
+                    place(*kind.mid, v, vertex);
                 }
             }
             if (kind.far)
             {
-                firstFarVertex.push_back(vertex);
+                firstFarVertex.push_back(standInVertex);
                 for (uint32_t v = 0; v < kind.far->vertexCount; ++v)
                 {
-                    place(*kind.far, v);
+                    place(*kind.far, v, standInVertex);
                 }
             }
             if (kind.cards)
@@ -552,13 +562,14 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                 card.place = origin;
                 card.turn = DekiImpostors::CardTurn::FromAxes(right, up, forward);
                 card.size = p.size;
-                firstCardVertex.push_back(vertex);
-                DekiImpostors::WriteCard(shape, card, &m_Vertices[vertex]);
+                firstCardVertex.push_back(standInVertex);
+                DekiImpostors::WriteCard(shape, card, &m_Vertices[standInVertex]);
                 // Its corners all lie at the object's middle: the square's
                 // box is the model's, which the card covers on the screen.
-                vertex += DekiImpostors::kCardCorners;
+                standInVertex += DekiImpostors::kCardCorners;
             }
             into.tallest = std::max(into.tallest, kind.height * p.size);
+            runTallest = std::max(runTallest, kind.height * p.size);
             for (int level = 0; level < kCheaperLevels; ++level)
             {
                 into.error[level] = std::max(into.error[level], kind.error[level] * p.size);
@@ -639,6 +650,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
             const Deki3D::Submesh3D& part = kind.far->submeshes[s];
             Batch batch;
             batch.material = static_cast<uint16_t>(kind.farFirstMaterial + part.materialIndex);
+            batch.standIn = true;
             for (int level = 0; level < kFarLevel; ++level)
             {
                 batch.first[level] = index;
@@ -660,6 +672,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
         {
             Batch batch;
             batch.material = kind.cardMaterial;
+            batch.standIn = true;
             for (int level = 0; level < kFarLevel; ++level)
             {
                 batch.first[level] = index;
@@ -674,8 +687,46 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
             batch.count[kFarLevel] = index - batch.first[kFarLevel];
             m_Batches.push_back(batch);
         }
+        for (size_t b = runFirstBatch; b < m_Batches.size(); ++b)
+        {
+            m_Batches[b].tallest = runTallest;
+        }
         into.batchCount = static_cast<uint32_t>(m_Batches.size()) - into.firstBatch;
         run = end;
+    }
+
+    // The far models' and impostors' indices again, material by material and
+    // square by square: far squares that follow each other then draw as one.
+    m_StandInMaterials.clear();
+    for (const Batch& batch : m_Batches)
+    {
+        if (batch.standIn &&
+            std::find(m_StandInMaterials.begin(), m_StandInMaterials.end(), batch.material) == m_StandInMaterials.end())
+        {
+            m_StandInMaterials.push_back(batch.material);
+        }
+    }
+    m_StandIns.assign(m_StandInMaterials.size() * m_Squares.size(), StandIn{});
+    for (size_t m = 0; m < m_StandInMaterials.size(); ++m)
+    {
+        for (size_t s = 0; s < m_Squares.size(); ++s)
+        {
+            StandIn& in = m_StandIns[m * m_Squares.size() + s];
+            in.first = index;
+            for (uint32_t b = 0; b < m_Squares[s].batchCount; ++b)
+            {
+                const Batch& batch = m_Batches[m_Squares[s].firstBatch + b];
+                if (!batch.standIn || batch.material != m_StandInMaterials[m])
+                {
+                    continue;
+                }
+                for (uint32_t i = 0; i < batch.count[kFarLevel]; ++i)
+                {
+                    m_Indices[index++] = m_Indices[batch.first[kFarLevel] + i];
+                }
+            }
+            in.count = index - in.first;
+        }
     }
 
     for (const Square& square : m_Squares)
@@ -703,7 +754,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
     }
     m_ObjectCount = static_cast<uint32_t>(order.size());
     m_Mesh.vertices = m_Vertices.Data();
-    m_Mesh.vertexCount = vertex;
+    m_Mesh.vertexCount = standInVertex;
     m_Mesh.indices = m_Indices.Data();
     m_Mesh.indexCount = index;
     m_Mesh.submeshes = m_All.data();
@@ -850,15 +901,24 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
     std::sort(seen.begin(), seen.end(), [](const Near& a, const Near& b)
               { return a.away < b.away || (a.away == b.away && a.square < b.square); });
     m_Seen.clear();
+    m_FarSeen.clear();
     for (const Near& near : seen)
     {
         const Square& square = m_Squares[near.square];
+        // A batch whose tallest object is shorter than this is under Smallest
+        // on the screen, though its square is not: rocks round a tree far off.
+        const float tooSmall = view.pixelsAtOne > 0.0f ? smallest * near.away / view.pixelsAtOne : 0.0f;
+        const bool farOff = near.level == kFarLevel;
+        if (farOff && square.hasFar)
+        {
+            m_FarSeen.push_back(near.square);
+        }
         for (uint32_t b = 0; b < square.batchCount && m_Seen.size() < 0xFFFFu; ++b)
         {
             const Batch& batch = m_Batches[square.firstBatch + b];
-            if (batch.count[near.level] == 0)
+            if (batch.count[near.level] == 0 || (farOff && batch.standIn) || batch.tallest < tooSmall)
             {
-                continue;  // the level has nothing left of this part of the model
+                continue;  // nothing left of this part at the level, or drawn with the far squares below
             }
             Deki3D::Submesh3D part;
             part.firstIndex = batch.first[near.level];
@@ -867,6 +927,48 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
             part.hasBounds = true;
             part.boundsMin = square.low;
             part.boundsMax = square.high;
+            m_Seen.push_back(part);
+        }
+    }
+    // The far squares' far models and impostors, a draw a material for each
+    // run of squares that follow each other: far off, many squares hold a
+    // tree or two each, and a draw apiece costs more than their few cards.
+    std::sort(m_FarSeen.begin(), m_FarSeen.end());
+    for (size_t m = 0; m < m_StandInMaterials.size(); ++m)
+    {
+        Deki3D::Submesh3D part;
+        part.materialIndex = m_StandInMaterials[m];
+        part.hasBounds = true;
+        for (const uint32_t s : m_FarSeen)
+        {
+            const StandIn& in = m_StandIns[m * m_Squares.size() + s];
+            if (in.count == 0)
+            {
+                continue;
+            }
+            const Square& square = m_Squares[s];
+            if (part.indexCount > 0 && part.firstIndex + part.indexCount == in.first)
+            {
+                part.indexCount += in.count;
+                part.boundsMin =
+                    Deki::Vector3(std::min(part.boundsMin.x, square.low.x), std::min(part.boundsMin.y, square.low.y),
+                                  std::min(part.boundsMin.z, square.low.z));
+                part.boundsMax =
+                    Deki::Vector3(std::max(part.boundsMax.x, square.high.x), std::max(part.boundsMax.y, square.high.y),
+                                  std::max(part.boundsMax.z, square.high.z));
+                continue;
+            }
+            if (part.indexCount > 0 && m_Seen.size() < 0xFFFFu)
+            {
+                m_Seen.push_back(part);
+            }
+            part.firstIndex = in.first;
+            part.indexCount = in.count;
+            part.boundsMin = square.low;
+            part.boundsMax = square.high;
+        }
+        if (part.indexCount > 0 && m_Seen.size() < 0xFFFFu)
+        {
             m_Seen.push_back(part);
         }
     }

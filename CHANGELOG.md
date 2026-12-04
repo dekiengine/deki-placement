@@ -35,6 +35,12 @@ Notable changes to `deki-placement`. Engine and editor changes are in the
   by hand (or with the editor's move), keeping its `.data` beside it.
 
 ### Fixed
+- **No longer runs the RG40XX H out of memory looking over a forest**: the
+  far models' and impostors' corners go after every whole and mid model's,
+  square by square. Laid among the whole models', a draw of far squares
+  spanned most of the corners, and a Mali GPU keeps room for every corner
+  in a draw's span: up to 470 MB of the handheld's 1 GB, and the game was
+  stopped looking north in the Sky scene. It now holds 199 MB all round.
 - **Far and mid models in a build**: a build shipped each kind's model
   but not its far and mid models, so a game drew every object whole at any
   distance (far trees swayed). On the RG40XX H the trees of a meadow view
