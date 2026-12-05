@@ -85,6 +85,27 @@ FootPieces CutFoot(const FootCorner triangle[3], float reach)
     return pieces;
 }
 
+float ShadeLeft(float along)
+{
+    if (along <= 0.0f)
+    {
+        return 1.0f;
+    }
+    if (along >= 1.0f)
+    {
+        return 0.0f;
+    }
+    return along < kShadeMiddle ? 1.0f + (kShadeAtMiddle - 1.0f) * along / kShadeMiddle
+                                : kShadeAtMiddle * (1.0f - along) / (1.0f - kShadeMiddle);
+}
+
+int CutBand(const FootCorner triangle[3], float low, float high, FootCorner out[kMostFootCorners])
+{
+    FootCorner upTo[kMostFootCorners];
+    const int count = Cut(triangle, 3, high, true, upTo);
+    return Cut(upTo, count, low, false, out);
+}
+
 bool TouchOf(const FootCorner triangle[3], const FootPieces& pieces, Deki::Vector3 ends[2], Deki::Vector3& out)
 {
     // The edge of its piece over the ground that lies along the ground.

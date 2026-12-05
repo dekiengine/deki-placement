@@ -66,6 +66,25 @@ Deki3D::Material3D FootShade()
     return shade;
 }
 
+uint32_t GroundFeet::ShadeCorner(const FootCorner& corner, float up)
+{
+    Key key{};
+    std::memcpy(key.at, &corner.position, sizeof(float) * 3);
+    const auto known = m_KnownShade.find(key);
+    if (known != m_KnownShade.end())
+    {
+        return known->second;
+    }
+    Deki3D::VertexPNTCD made{};
+    made.position = corner.position;
+    made.normal = corner.normal;
+    made.color = static_cast<uint32_t>(std::lround(ShadeLeft(corner.above / up) * kShadeOnModel * 255.0f)) << 24;
+    const uint32_t index = static_cast<uint32_t>(m_Corners.size());
+    m_Corners.push_back(made);
+    m_KnownShade.emplace(key, index);
+    return index;
+}
+
 void GroundFeet::Add(const FootCorner triangle[3], float reach)
 {
     if (reach <= 0.0f)
@@ -79,6 +98,32 @@ void GroundFeet::Add(const FootCorner triangle[3], float reach)
     {
         touch.wide = reach * kShadeWide;
         m_Touches.push_back(touch);
+    }
+    // The shade up the model: its triangles from the ground up, cut where
+    // the shade's middle is, so it fades between its corners as it does on
+    // the ground.
+    const float up = reach * kShadeUp;
+    const float levels[3] = { 0.0f, up * kShadeMiddle, up };
+    for (int band = 0; band < 2; ++band)
+    {
+        FootCorner cut[kMostFootCorners];
+        const int corners = CutBand(triangle, levels[band], levels[band + 1], cut);
+        if (corners < 3)
+        {
+            continue;
+        }
+        uint32_t index[kMostFootCorners];
+        for (int i = 0; i < corners; ++i)
+        {
+            index[i] = ShadeCorner(cut[i], up);
+        }
+        for (int i = 1; i + 1 < corners; ++i)
+        {
+            if (index[0] != index[i] && index[i] != index[i + 1] && index[i + 1] != index[0])
+            {
+                m_Shade.insert(m_Shade.end(), { index[0], index[i], index[i + 1] });
+            }
+        }
     }
     for (int piece = 0; piece < 2; ++piece)
     {
@@ -144,7 +189,7 @@ void GroundFeet::LayShade(PlaceInMesh inMesh, const void* context)
         }
     }
     static const float kSteps[3] = { 0.0f, kShadeMiddle, 1.0f };
-    static const float kShows[3] = { 1.0f, kShadeAtMiddle, 0.0f };
+    static const float kShows[3] = { 1.0f, ShadeLeft(kShadeMiddle), 0.0f };
     for (const Touch& touch : m_Touches)
     {
         uint32_t first[2];

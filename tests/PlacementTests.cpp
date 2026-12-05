@@ -398,3 +398,38 @@ TEST(GroundFeet, ATriangleOverTheGroundTouchesNothing)
     Deki::Vector3 ends[2], out;
     EXPECT_FALSE(TouchOf(over, CutFoot(over, 0.4f), ends, out));
 }
+
+// The shade is all there where the model meets the ground, most of it gone
+// by its middle, and none where it ends.
+TEST(GroundFeet, TheShadeFallsOffFastAndEndsAtNothing)
+{
+    EXPECT_FLOAT_EQ(ShadeLeft(-0.5f), 1.0f);
+    EXPECT_FLOAT_EQ(ShadeLeft(0.0f), 1.0f);
+    EXPECT_NEAR(ShadeLeft(kShadeMiddle), kShadeAtMiddle, 1e-5f);
+    EXPECT_FLOAT_EQ(ShadeLeft(1.0f), 0.0f);
+    EXPECT_FLOAT_EQ(ShadeLeft(2.0f), 0.0f);
+    EXPECT_GT(ShadeLeft(0.1f), ShadeLeft(0.2f));
+    EXPECT_GT(ShadeLeft(0.6f), ShadeLeft(0.9f));
+    EXPECT_LT(ShadeLeft(0.5f), 0.5f) << "less than half of it is left half way";
+}
+
+// A band of a wall between two heights over the ground: every corner in
+// it, and corners on both of its edges.
+TEST(GroundFeet, ABandOfATriangleLiesBetweenItsTwoHeights)
+{
+    const FootCorner wall[3] = { WallCorner(0.0f, -2.0f), WallCorner(1.0f, -2.0f), WallCorner(0.5f, 3.0f) };
+    FootCorner band[kMostFootCorners];
+    const int corners = CutBand(wall, 0.2f, 0.7f, band);
+    ASSERT_GE(corners, 3);
+    bool low = false, high = false;
+    for (int i = 0; i < corners; ++i)
+    {
+        EXPECT_GE(band[i].above, 0.2f - 1e-5f);
+        EXPECT_LE(band[i].above, 0.7f + 1e-5f);
+        low = low || std::fabs(band[i].above - 0.2f) < 1e-5f;
+        high = high || std::fabs(band[i].above - 0.7f) < 1e-5f;
+    }
+    EXPECT_TRUE(low);
+    EXPECT_TRUE(high);
+    EXPECT_LT(CutBand(wall, 3.5f, 4.0f, band), 3) << "nothing of it is that high";
+}

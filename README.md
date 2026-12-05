@@ -52,9 +52,10 @@ on a kind, and the **Ground Blend** component for a model that is not laid
 with the brush, take the line away: the foot is drawn as the ground it
 stands in. The ground's own layers lie on it as they do on the ground round
 it, folded up the model, and fade out a little way up, so a rock sits in the
-grass or the sand it lies on. And the ground round the foot is a little
+grass or the sand it lies on. And where the two meet it is a little
 darker, as a crease that little light gets into is (ambient occlusion): a
-soft shade, darkest at the model, that keeps it from seeming to float.
+wide, soft shade on the ground round the foot and up the model's base,
+darkest in the crease, that keeps it from seeming to float.
 
 Put **Ground Blend** on the object beside its **Mesh** (a cabin, a well, a
 standing stone; a model or a primitive). It has one setting:
@@ -82,11 +83,13 @@ show: a foot under two pixels high, a kind's feet smaller than Smallest,
 and in shadow maps and the mirror. Without a GPU there are no feet. A
 model's parts with holes, or laid over what is behind them, get none.
 
-The shade is a ring of triangles on the ground round each foot, out from
-every edge where the model meets the ground, six times as far as the ground
-reaches up it. It is drawn dark and see-through with no texture and no
-light (`FootShade`), which costs a GPU next to nothing, and comes and goes
-with the feet.
+The shade is in two parts, drawn dark and see-through with no texture and
+no light (`FootShade`). On the ground, a ring of triangles round each
+foot, out from every edge where the model meets the ground, six times as
+far as the ground reaches up it. On the model, its own triangles again
+from the ground up, three times as high as the ground reaches, and lighter
+than the ring. Both fall off fast and then slowly (`ShadeLeft`), so there
+is no edge to see where they end, and both come and go with the feet.
 
 ## How they are drawn
 
