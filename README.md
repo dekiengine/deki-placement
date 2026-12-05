@@ -69,7 +69,9 @@ cut where the ground's reach ends and along the ground, each corner told
 what the ground is under it (the Terrain's `CoatCorner`). They are a small
 mesh of their own, laid over the models (deki-3d's `ProvideLaidOver`) and
 drawn with the Terrain's own material (`GroundCoat`), so the foot has the
-ground's layers, light and shader whatever the Terrain's are. The models
+ground's layers and shader whatever the Terrain's are, laid along the
+model's surface from where it meets the ground and lit as the model is:
+its corners keep the model's normals. The models
 are drawn as ever, and nothing is worked out a frame.
 
 A GPU draws a foot's pixels a second time, as the ground's, which costs

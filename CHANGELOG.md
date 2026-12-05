@@ -54,7 +54,8 @@ Notable changes to `deki-placement`. Engine and editor changes are in the
 - **Ground Blend**: the foot of a model is drawn as the ground it stands
   in, so it grows out of the grass or the sand instead of ending in a
   line. The ground's own layers lie on the foot as they do on the ground
-  round it, laid on from above, and fade out a little way up. **Blend** on
+  round it, folded up the model from where it meets the ground and lit
+  as the model is, and fade out a little way up. **Blend** on
   a kind (a share of its height; placement_paint's `blend`) does it for
   objects laid with the brush, and the new **Ground Blend** component for
   a model or a primitive beside its Mesh, with a Height in metres. The

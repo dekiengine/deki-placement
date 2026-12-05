@@ -66,9 +66,10 @@ DEKI_PLACEMENT_API FootPieces CutFoot(const FootCorner triangle[3], float reach)
 /// The feet of models that stand in a Terrain: what of their triangles is
 /// near the ground, as corners and triangles to draw a second time, over
 /// the models, with the Terrain's GroundCoat material. The ground's own
-/// layers then lie on each foot as they do on the ground round it, laid on
-/// from above, and fade out up the model: it grows out of the ground
-/// instead of ending in a line.
+/// layers then lie on each foot as they do on the ground round it, folded
+/// up the model from where it meets the ground, and fade out up it: it
+/// grows out of the ground instead of ending in a line. A corner keeps
+/// the model's normal, so the foot is lit as the model is.
 ///
 /// A triangle is cut where the ground's reach ends, a little way under the
 /// ground, where it is hidden, and along the ground, so all of the ground

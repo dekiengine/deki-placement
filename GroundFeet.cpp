@@ -48,7 +48,7 @@ uint32_t GroundFeet::Corner(const FootCorner& corner, float reach)
     made.normal = corner.normal;
     const uint32_t shows = static_cast<uint32_t>(std::lround(GroundShare(corner.above, reach) * 255.0f));
     made.color = shows << 24;
-    m_Terrain.CoatCorner(corner.place.x, corner.place.z, made);
+    m_Terrain.CoatCorner(corner.place.x, corner.place.z, corner.above, made);
     const uint32_t index = static_cast<uint32_t>(m_Corners.size());
     m_Corners.push_back(made);
     m_Known.emplace(key, index);
