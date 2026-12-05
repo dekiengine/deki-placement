@@ -23,7 +23,8 @@
       "buildDefine": "DEKI_FEATURE_PLACEMENT",
       "defaultEnabled": true,
       "componentTypes": [
-        "PlacementComponent"
+        "PlacementComponent",
+        "GroundBlendComponent"
       ]
     }
   ],

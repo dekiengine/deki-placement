@@ -51,6 +51,20 @@ Notable changes to `deki-placement`. Engine and editor changes are in the
   from it a whole forest jumped.
 
 ### Added
+- **Ground Blend**: the foot of a model is drawn as the ground it stands
+  in, so it grows out of the grass or the sand instead of ending in a
+  line. The ground's own layers lie on the foot as they do on the ground
+  round it, laid on from above, and fade out a little way up. **Blend** on
+  a kind (a share of its height; placement_paint's `blend`) does it for
+  objects laid with the brush, and the new **Ground Blend** component for
+  a model or a primitive beside its Mesh, with a Height in metres. The
+  feet are cut out once when the scene loads, as a small mesh of their
+  own laid over the models (deki-3d's `ProvideLaidOver`) and drawn with
+  the Terrain's own material (`GroundCoat`): the models are drawn as
+  ever, and a GPU draws a foot's pixels a second time as the ground's.
+  Feet under two pixels high, or under Smallest, are left out. A kind
+  with Blend does not sway in the Wind. Placements and their bakes are
+  format 5 and 6; older ones load with no blend.
 - **Far Impostor, a kind's**: pictures of its model from all round it and
   above (a deki-impostors `.impostor`), drawn in an object's place once it
   is under Far From pixels tall, in place of the far model: one card an

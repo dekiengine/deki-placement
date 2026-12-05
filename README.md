@@ -36,22 +36,50 @@ how fast objects appear. Each kind has:
 | Random Turn | A new object is turned by chance round its own up. |
 | Lean | How far the kind's objects tip with the slope they are on: 0 stands straight, as a tree does, 1 lies on the slope, as a rock does. |
 | Sink | How far they are set into the ground, as a share of their height. |
+| Blend | How far up them the ground reaches, as a share of their height: their feet are drawn as the ground they stand in, fading out upwards. 0 for none. |
 
-Lean and Sink are the kind's: changing them moves the objects already laid.
-The rest are what the brush gives a new object.
+Lean, Sink and Blend are the kind's: changing them changes the objects
+already laid. The rest are what the brush gives a new object.
 
-The **Placement** itself has two settings:
+A kind with Blend does not sway in the Wind: the ground on its foot would
+not sway with it. It is for rocks, stumps and walls; leave it at 0 for trees
+and plants.
+
+## Ground Blend
+
+A model standing on the ground ends in a line where it meets it. **Blend**
+on a kind, and the **Ground Blend** component for a model that is not laid
+with the brush, take the line away: the foot is drawn as the ground it
+stands in. The ground's own layers lie on it as they do on the ground round
+it, laid on from above, and fade out a little way up, so a rock sits in the
+grass or the sand it lies on.
+
+Put **Ground Blend** on the object beside its **Mesh** (a cabin, a well, a
+standing stone; a model or a primitive). It has one setting:
 
 | Setting | What it does |
 |---|---|
-| Distance | The farthest any object is drawn, in metres. |
-| Smallest | Objects are drawn while at least this many pixels tall, so small ones go first with distance and a small screen draws fewer than a large one. |
+| Height | How high up the model the ground reaches, in metres above the ground under each part. The edge is drawn about half way up, broken up by the ground's own texture. |
 
-Keep the Objects object a child of the Terrain's and unmoved: an object's
-place is kept as x and z on the ground, and the Placement stands it on the
-ground when the scene loads (the Terrain's `HeightAt` and `NormalAt`). Shape
-the ground again and the objects follow it. Without a Terrain the objects
-stand at height 0.
+A little goes a long way: 0.2 m on a cabin, a tenth of a rock's height.
+
+Both cut the feet out once, when the scene loads, and again when the model,
+its place or the ground changes: the model's triangles near the ground,
+cut where the ground's reach ends and along the ground, each corner told
+what the ground is under it (the Terrain's `CoatCorner`). They are a small
+mesh of their own, laid over the models (deki-3d's `ProvideLaidOver`) and
+drawn with the Terrain's own material (`GroundCoat`), so the foot has the
+ground's layers, light and shader whatever the Terrain's are. The models
+are drawn as ever, and nothing is worked out a frame.
+
+A GPU draws a foot's pixels a second time, as the ground's, which costs
+what the ground costs there. So the feet are left out where they would not
+show: a foot under two pixels high, a kind's feet smaller than Smallest,
+and in shadow maps and the mirror. Without a GPU there are no feet. A
+model's parts with holes, or laid over what is behind them, get none.
+
+The ground is laid on from above: on an upright wall its texture runs down
+in streaks, which reads as a fringe of grass or dirt while Height is small.
 
 ## How they are drawn
 
@@ -129,5 +157,6 @@ For the command line and agents (`--tool`, the MCP server):
 ## Tests
 
 `tests/PlacementTests.cpp`: the file's round trip, the brush's spacing and
-edges, taking objects and kinds out, and the cheaper levels of a model that
-has them and of one that has none.
+edges, taking objects and kinds out, the cheaper levels of a model that
+has them and of one that has none, a kind's Blend through the file and the
+bake, and how a triangle is cut to its foot.

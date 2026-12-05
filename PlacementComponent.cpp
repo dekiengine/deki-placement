@@ -1,5 +1,6 @@
 #include "PlacementComponent.h"
 
+#include "GroundFeet.h"
 #include "deki-3d/Mesh3DBackend.h"  // NextRevision
 #include "deki-3d/MeshComponent.h"
 #include "deki-impostors/ImpostorCards.h"
@@ -49,51 +50,6 @@ uint64_t PlacementMixed(uint64_t hash, const T& value)
     return PlacementMixed(hash, &value, sizeof(value));
 }
 
-/// The Terrain the placement lies on: its parent's, else the scene's first.
-DekiTerrain::TerrainComponent* TerrainOf(const Deki::Object* owner)
-{
-    using DekiTerrain::TerrainComponent;
-    if (!owner)
-    {
-        return nullptr;
-    }
-    for (Deki::Object* parent = owner->GetParent(); parent; parent = parent->GetParent())
-    {
-        if (TerrainComponent* found = parent->GetComponent<TerrainComponent>())
-        {
-            return found;
-        }
-    }
-    const Deki::Scene* scene = owner->GetOwnerScene();
-    if (!scene)
-    {
-        return nullptr;
-    }
-    const auto find = [](const auto& self, Deki::Object* object) -> TerrainComponent*
-    {
-        if (TerrainComponent* found = object->GetComponent<TerrainComponent>())
-        {
-            return found;
-        }
-        for (Deki::Object* child : object->GetChildren())
-        {
-            if (TerrainComponent* found = self(self, child))
-            {
-                return found;
-            }
-        }
-        return nullptr;
-    };
-    for (Deki::Object* root : scene->GetObjects())
-    {
-        if (TerrainComponent* found = find(find, root))
-        {
-            return found;
-        }
-    }
-    return nullptr;
-}
-
 /// Whether `kind`'s cheaper level `level` is the level before it over again
 /// for `submesh`: a model that got no cheaper there.
 bool SameAsBefore(const PlacementAsset& asset, uint32_t kind, int level, uint32_t submesh)
@@ -127,7 +83,12 @@ struct KindModel
     // place of the far model.
     const DekiImpostors::ImpostorAsset* cards = nullptr;
     uint16_t cardMaterial = 0;
+    // Its foot is drawn as the ground (PlacementKind::blend).
+    bool blended = false;
 };
+
+/// Feet the ground reaches fewer pixels up than this are not drawn.
+constexpr float kFewestFootPixels = 2.0f;
 
 /// Whether this build draws impostor cards: their shader runs on a GPU.
 constexpr bool kDrawsCards =
@@ -303,7 +264,13 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
         kind.firstMaterial = static_cast<uint16_t>(m_Materials.size());
         kind.height = kind.mesh->boundsMax.y - kind.mesh->boundsMin.y;
         m_Materials.insert(m_Materials.end(), model->Materials(), model->Materials() + model->MaterialCount());
-        m_Swaying.emplace_back(kind.firstMaterial, static_cast<uint16_t>(model->MaterialCount()));
+        // A kind whose foot is drawn as the ground stands still: the ground
+        // over its foot does not sway with it.
+        kind.blended = terrain && asset.Kind(k).blend > 0.0f;
+        if (!kind.blended)
+        {
+            m_Swaying.emplace_back(kind.firstMaterial, static_cast<uint16_t>(model->MaterialCount()));
+        }
         // Far off: its impostor, where this build draws one, else its far model.
         const DekiRendering::ShaderAsset* cardShader = CardShader();
         const DekiImpostors::ImpostorAsset* cards = FarImpostor(k, cardShader);
@@ -397,6 +364,149 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                   return ka < kb || (ka == kb && a < b);
               });
 
+    // How an object stands: where its model's origin is, and its own axes.
+    struct Standing
+    {
+        Deki::Vector3 origin, right, up, forward;
+    };
+    const auto standingOf = [&](const PlacedObject& p, const KindModel& kind, const PlacementKind& sits)
+    {
+        Standing stands;
+        const float ground = terrain ? terrain->HeightAt(p.x, p.z) : 0.0f;
+        // Its own up: straight up, leant towards the ground's by Lean.
+        stands.up = Deki::Vector3(0.0f, 1.0f, 0.0f);
+        if (terrain && sits.lean > 0.0f)
+        {
+            const Deki::Vector3 normal = terrain->NormalAt(p.x, p.z);
+            stands.up = (stands.up + (normal - stands.up) * std::min(sits.lean, 1.0f)).Normalized();
+        }
+        const float c = std::cos(p.turn), s = std::sin(p.turn);
+        stands.right = Deki::Vector3(c, 0.0f, -s);
+        stands.right = (stands.right - stands.up * stands.right.Dot(stands.up)).Normalized();
+        stands.forward = stands.right.Cross(stands.up);
+        stands.origin = Deki::Vector3(p.x, ground - sits.sink * p.size * kind.height, p.z);
+        return stands;
+    };
+
+    // The feet of the blended kinds' objects, a run each (a square's objects
+    // of one kind), in a mesh of their own. The ground reaches Blend of each
+    // object's height up it.
+    std::vector<GroundFeet> feet;
+    m_Feet.clear();
+    uint64_t footVertexCount = 0;
+    uint64_t footIndexCount = 0;
+    std::vector<FootCorner> footCorners;
+    int footSquare = -1;  // the squares counted as the merge below makes them
+    uint32_t footSquares = 0;
+    for (size_t run = 0; run < order.size();)
+    {
+        const uint32_t runKey = key(order[run]);
+        size_t end = run;
+        while (end < order.size() && key(order[end]) == runKey)
+        {
+            ++end;
+        }
+        const uint32_t k = placements[order[run]].kind;
+        const KindModel& kind = kinds[k];
+        const Deki3D::Mesh3D& mesh = *kind.mesh;
+        if (static_cast<int>(runKey / static_cast<uint32_t>(kMaxKinds)) != footSquare)
+        {
+            footSquare = static_cast<int>(runKey / static_cast<uint32_t>(kMaxKinds));
+            ++footSquares;
+        }
+        if (kind.blended)
+        {
+            feet.emplace_back(*terrain);
+            float furthest = 0.0f;
+            footCorners.resize(mesh.vertexCount);
+            for (size_t o = run; o < end; ++o)
+            {
+                const PlacedObject& p = placements[order[o]];
+                const PlacementKind& sits = asset.Kind(k);
+                const Standing stands = standingOf(p, kind, sits);
+                const float reach = sits.blend * p.size * kind.height;
+                furthest = std::max(furthest, reach);
+                for (uint32_t v = 0; v < mesh.vertexCount; ++v)
+                {
+                    const uint8_t* from = static_cast<const uint8_t*>(mesh.VertexAt(v));
+                    FootCorner& to = footCorners[v];
+                    Deki::Vector3 at;
+                    std::memcpy(&at, from + mesh.layout.positionOffset, sizeof(at));
+                    to.position =
+                        stands.origin + (stands.right * at.x + stands.up * at.y + stands.forward * at.z) * p.size;
+                    Deki::Vector3 normal(0.0f, 1.0f, 0.0f);
+                    if (mesh.layout.HasNormals())
+                    {
+                        std::memcpy(&normal, from + mesh.layout.normalOffset, sizeof(normal));
+                    }
+                    to.normal = stands.right * normal.x + stands.up * normal.y + stands.forward * normal.z;
+                    to.place = to.position;
+                    to.above = to.position.y - terrain->HeightAt(to.position.x, to.position.z);
+                }
+                for (uint32_t s = 0; s < mesh.submeshCount; ++s)
+                {
+                    const Deki3D::Submesh3D& part = mesh.submeshes[s];
+                    // Not of a part with holes or laid over what is behind
+                    // it: the ground would fill the holes.
+                    const size_t material = static_cast<size_t>(kind.firstMaterial) + part.materialIndex;
+                    if (material < m_Materials.size() &&
+                        (m_Materials[material].alphaTest || m_Materials[material].opacity < 1.0f))
+                    {
+                        continue;
+                    }
+                    for (uint32_t i = 0; i + 2 < part.indexCount; i += 3)
+                    {
+                        const FootCorner triangle[3] = { footCorners[mesh.IndexAt(part.firstIndex + i)],
+                                                         footCorners[mesh.IndexAt(part.firstIndex + i + 1)],
+                                                         footCorners[mesh.IndexAt(part.firstIndex + i + 2)] };
+                        feet.back().Add(triangle, reach);
+                    }
+                }
+            }
+            Feet made;
+            made.first = static_cast<uint32_t>(footIndexCount);
+            made.count = static_cast<uint32_t>(feet.back().Indices().size());
+            made.square = footSquares - 1;
+            made.reach = furthest;
+            m_Feet.push_back(made);
+            footVertexCount += feet.back().Corners().size();
+            footIndexCount += feet.back().Indices().size();
+        }
+        run = end;
+    }
+    m_FootMesh = Deki3D::Mesh3D{};
+    if (footIndexCount == 0 || footVertexCount > 0xFFFFFFFFull || footIndexCount > 0xFFFFFFFFull ||
+        !m_FootVertices.Allocate(static_cast<size_t>(footVertexCount), Deki::Memory::External) ||
+        !m_FootIndices.Allocate(static_cast<size_t>(footIndexCount), Deki::Memory::External))
+    {
+        m_FootVertices.Reset();
+        m_FootIndices.Reset();
+        m_Feet.clear();
+    }
+    else
+    {
+        uint32_t corner = 0;
+        uint32_t at = 0;
+        for (const GroundFeet& run : feet)
+        {
+            for (const uint32_t i : run.Indices())
+            {
+                m_FootIndices[at++] = corner + i;
+            }
+            std::memcpy(m_FootVertices.Data() + corner, run.Corners().data(),
+                        run.Corners().size() * sizeof(Deki3D::VertexPNTCD));
+            corner += static_cast<uint32_t>(run.Corners().size());
+        }
+        m_FootMesh.vertices = m_FootVertices.Data();
+        m_FootMesh.vertexCount = corner;
+        m_FootMesh.layout = Deki3D::LayoutPNTCD();
+        m_FootMesh.indices = m_FootIndices.Data();
+        m_FootMesh.indexCount = at;
+        m_FootMesh.indexBytes = 4;
+        m_FootMesh.revision = Deki3D::NextRevision();
+    }
+    feet.clear();
+
     // How much there is to make. The far models' and impostors' corners go
     // after every whole and mid model's, square by square: a draw of far
     // squares that follow each other then reads corners close together. Laid
@@ -484,19 +594,11 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
         {
             const PlacedObject& p = placements[order[o]];
             const PlacementKind& sits = asset.Kind(k);
-            const float ground = terrain ? terrain->HeightAt(p.x, p.z) : 0.0f;
-            // Its own up: straight up, leant towards the ground's by Lean.
-            Deki::Vector3 up(0.0f, 1.0f, 0.0f);
-            if (terrain && sits.lean > 0.0f)
-            {
-                const Deki::Vector3 normal = terrain->NormalAt(p.x, p.z);
-                up = (up + (normal - up) * std::min(sits.lean, 1.0f)).Normalized();
-            }
-            const float c = std::cos(p.turn), s = std::sin(p.turn);
-            Deki::Vector3 right(c, 0.0f, -s);
-            right = (right - up * right.Dot(up)).Normalized();
-            const Deki::Vector3 forward = right.Cross(up);
-            const Deki::Vector3 origin(p.x, ground - sits.sink * p.size * kind.height, p.z);
+            const Standing stands = standingOf(p, kind, sits);
+            const Deki::Vector3& origin = stands.origin;
+            const Deki::Vector3& right = stands.right;
+            const Deki::Vector3& up = stands.up;
+            const Deki::Vector3& forward = stands.forward;
             const auto place = [&](const Deki3D::Mesh3D& model, uint32_t v, uint32_t& next)
             {
                 const uint8_t* from = static_cast<const uint8_t*>(model.VertexAt(v));
@@ -520,9 +622,10 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                 {
                     std::memcpy(&to.color, from + model.layout.colorOffset, sizeof(to.color));
                 }
-                // Alpha: how far up its model the corner is, 0 at the foot and
-                // 1 at the top, for a shader that sways it (sway.shader); an
-                // opaque material does not read its corners' alpha.
+                // Alpha: how far up its model the corner is, 0 at the foot
+                // and 1 at the top, for a shader that sways it
+                // (sway.shader); an opaque material does not read its
+                // corners' alpha.
                 const float tall = model.boundsMax.y - model.boundsMin.y;
                 const float upAt = tall > 0.0f ? (at.y - model.boundsMin.y) / tall : 0.0f;
                 to.color = (to.color & 0x00FFFFFFu) |
@@ -983,6 +1086,69 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
     m_SeenMesh.submeshes = m_Seen.data();
     m_SeenMesh.submeshCount = static_cast<uint16_t>(m_Seen.size());
     return &m_SeenMesh;
+}
+
+const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView& view, float pixelsAcross,
+                                                          const Deki3D::Material3D*& outMaterials, uint16_t& outCount)
+{
+    (void)pixelsAcross;
+    outMaterials = nullptr;
+    outCount = 0;
+    if (!Refresh() || m_Feet.empty() || view.pixelsAtOne <= 0.0f)
+    {
+        return nullptr;
+    }
+    // The feet of the squares in view, where the ground's reach up them is
+    // no smaller on the screen than Smallest: a few squares round the eye.
+    m_FeetSeen.clear();
+    Deki::Vector3 low(1e30f, 1e30f, 1e30f);
+    Deki::Vector3 high(-1e30f, -1e30f, -1e30f);
+    const float far = std::max(distance, 1.0f);
+    for (const Feet& feet : m_Feet)
+    {
+        const Square& square = m_Squares[feet.square];
+        const Deki::Vector3 nearest(std::min(std::max(view.eye.x, square.low.x), square.high.x),
+                                    std::min(std::max(view.eye.y, square.low.y), square.high.y),
+                                    std::min(std::max(view.eye.z, square.low.z), square.high.z));
+        const float away = (nearest - view.eye).Length();
+        if (feet.count == 0 || away > far ||
+            feet.reach * view.pixelsAtOne < std::max(smallest, kFewestFootPixels) * away ||
+            OutOfView(view.toClip, square.low, square.high))
+        {
+            continue;
+        }
+        low =
+            Deki::Vector3(std::min(low.x, square.low.x), std::min(low.y, square.low.y), std::min(low.z, square.low.z));
+        high = Deki::Vector3(std::max(high.x, square.high.x), std::max(high.y, square.high.y),
+                             std::max(high.z, square.high.z));
+        // One draw for runs that follow each other.
+        if (!m_FeetSeen.empty() && m_FeetSeen.back().firstIndex + m_FeetSeen.back().indexCount == feet.first)
+        {
+            m_FeetSeen.back().indexCount += feet.count;
+            continue;
+        }
+        Deki3D::Submesh3D part;
+        part.firstIndex = feet.first;
+        part.indexCount = feet.count;
+        m_FeetSeen.push_back(part);
+    }
+    if (m_FeetSeen.empty())
+    {
+        return nullptr;
+    }
+    // The ground's material as the Terrain has it this frame.
+    DekiTerrain::TerrainComponent* terrain = TerrainOf(GetOwner());
+    if (!terrain || !terrain->GroundCoat(m_Coat))
+    {
+        return nullptr;
+    }
+    m_FootMesh.submeshes = m_FeetSeen.data();
+    m_FootMesh.submeshCount = static_cast<uint16_t>(std::min<size_t>(m_FeetSeen.size(), 0xFFFFu));
+    m_FootMesh.boundsMin = low;
+    m_FootMesh.boundsMax = high;
+    outMaterials = &m_Coat;
+    outCount = 1;
+    return &m_FootMesh;
 }
 
 const Deki3D::Material3D* PlacementComponent::ProvideMaterials(uint16_t& outCount)

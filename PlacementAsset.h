@@ -27,8 +27,8 @@
 namespace DekiPlacement
 {
 
-// 5: each kind's far impostor
-constexpr uint32_t kPlacementAssetVersion = 5;
+// 5: each kind's far impostor; 6: each kind's blend
+constexpr uint32_t kPlacementAssetVersion = 6;
 /// A model's GUID with its end.
 constexpr int kGuidChars = 40;
 /// The cheaper levels a kind has besides its whole model.
@@ -65,6 +65,11 @@ struct PlacementKind
     // place far off, in place of the far model: one card an object, lit as
     // the model is from any side. Empty for none.
     char farImpostor[kGuidChars] = {};
+    // How far up an object the ground reaches, as a share of its height:
+    // its foot is drawn as the ground it stands in, fading out upwards
+    // (GroundFeet.h). 0 for none. A kind with it is not swayed by the wind:
+    // the ground on its foot would not sway with it.
+    float blend = 0.0f;
 };
 
 struct PlacedObject

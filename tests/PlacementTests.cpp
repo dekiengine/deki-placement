@@ -1,9 +1,11 @@
+#include "GroundFeet.h"
 #include "PlacementAsset.h"
 #include "editor/PlacementSource.h"
 
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -89,6 +91,55 @@ TEST(Placement, TheFileKeepsKindsAndObjects)
 
     // A file cut short is not read.
     EXPECT_FALSE(DecodePlacementSource(bytes.data(), bytes.size() - 3, read, error));
+}
+
+TEST(Placement, AKindsBlendGoesThroughTheFileAndTheBake)
+{
+    PlacementSource source = TwoKinds();
+    source.kinds[0].blend = 0.25f;
+    PlacementChance chance;
+    ASSERT_GT(PlaceInDisc(source, 0, 0.0f, 0.0f, 20.0f, 50, 0.0f, chance), 0);
+
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(EncodePlacementSource(source, bytes));
+    PlacementSource read;
+    std::string error;
+    ASSERT_TRUE(DecodePlacementSource(bytes.data(), bytes.size(), read, error)) << error;
+    EXPECT_FLOAT_EQ(read.kinds[0].blend, 0.25f);
+    EXPECT_FLOAT_EQ(read.kinds[1].blend, 0.0f);
+
+    PlacementAsset baked;
+    ASSERT_TRUE(BakePlacement(source, nullptr, baked));
+    EXPECT_FLOAT_EQ(baked.Kind(0).blend, 0.25f);
+    EXPECT_FLOAT_EQ(baked.Kind(1).blend, 0.0f);
+}
+
+// Version 4 of the file had no blend: its kinds are four bytes shorter, and
+// read as kinds that blend nothing.
+TEST(Placement, AFileFromBeforeBlendReadsWithNone)
+{
+    PlacementSource source = TwoKinds();
+    source.kinds[0].blend = 0.25f;
+    source.kinds[1].lean = 0.5f;
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(EncodePlacementSource(source, bytes));
+    // The header (16 bytes), then the kinds: each one's blend is its last
+    // four bytes.
+    const size_t kindBytes = (bytes.size() - 16) / 2;
+    std::vector<uint8_t> old(bytes.begin(), bytes.begin() + 16);
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const auto first = bytes.begin() + 16 + static_cast<std::ptrdiff_t>(k * kindBytes);
+        old.insert(old.end(), first, first + static_cast<std::ptrdiff_t>(kindBytes - 4));
+    }
+    old[4] = 4;  // the version, little-endian
+    PlacementSource read;
+    std::string error;
+    ASSERT_TRUE(DecodePlacementSource(old.data(), old.size(), read, error)) << error;
+    ASSERT_EQ(read.kinds.size(), 2u);
+    EXPECT_EQ(read.kinds[1].model, "tree-guid");
+    EXPECT_FLOAT_EQ(read.kinds[1].lean, 0.5f);
+    EXPECT_FLOAT_EQ(read.kinds[0].blend, 0.0f);
 }
 
 TEST(Placement, TheBrushKeepsObjectsApartAndOnTheGround)
@@ -210,4 +261,112 @@ TEST(Placement, AModelThatGetsNoCheaperHasNoLevels)
     ASSERT_TRUE(BakePlacement(source, nullptr, plain));
     EXPECT_EQ(plain.Kind(0).submeshCount, 0u);
     EXPECT_EQ(plain.PlacementCount(), source.placements.size());
+}
+
+namespace
+{
+
+/// A corner of a wall standing on level ground at height 0: `up` over it.
+FootCorner WallCorner(float along, float up)
+{
+    FootCorner corner;
+    corner.position = Deki::Vector3(along, up, 0.0f);
+    corner.normal = Deki::Vector3(0.0f, 0.0f, 1.0f);
+    corner.place = corner.position;
+    corner.above = up;
+    return corner;
+}
+
+}  // namespace
+
+// How much of the ground shows on a model: all of it at the ground and
+// under it, none where its reach ends.
+TEST(GroundFeet, TheGroundShowsLessTheHigherUp)
+{
+    EXPECT_FLOAT_EQ(GroundShare(-1.0f, 0.4f), 1.0f);
+    EXPECT_FLOAT_EQ(GroundShare(0.0f, 0.4f), 1.0f);
+    EXPECT_FLOAT_EQ(GroundShare(0.2f, 0.4f), 0.5f);
+    EXPECT_FLOAT_EQ(GroundShare(0.4f, 0.4f), 0.0f);
+    EXPECT_FLOAT_EQ(GroundShare(3.0f, 0.4f), 0.0f);
+    EXPECT_FLOAT_EQ(GroundShare(0.1f, 0.0f), 0.0f) << "no reach, no ground";
+}
+
+// A wall with corners only deep under the ground and at its top is cut
+// where the ground's reach ends, a little under the ground and along it:
+// the foot is the band between, whatever corners the model has.
+TEST(GroundFeet, ATallTriangleIsCutToTheBandAtTheGround)
+{
+    const float reach = 0.4f;
+    const FootCorner wall[3] = { WallCorner(0.0f, -2.0f), WallCorner(1.0f, -2.0f), WallCorner(0.5f, 3.0f) };
+    const FootPieces pieces = CutFoot(wall, reach);
+    ASSERT_GE(pieces.counts[0], 3);
+    ASSERT_GE(pieces.counts[1], 3);
+    for (int i = 0; i < pieces.counts[0]; ++i)
+    {
+        EXPECT_GE(pieces.corners[0][i].above, -reach * kFootUnder - 1e-5f);
+        EXPECT_LE(pieces.corners[0][i].above, 1e-5f) << "the piece under the ground";
+    }
+    bool atTheGround = false, atTheEnd = false;
+    for (int i = 0; i < pieces.counts[1]; ++i)
+    {
+        const FootCorner& corner = pieces.corners[1][i];
+        EXPECT_GE(corner.above, -1e-5f);
+        EXPECT_LE(corner.above, reach + 1e-5f) << "the piece over it";
+        EXPECT_NEAR(corner.position.y, corner.above, 1e-5f) << "a corner made on an edge lies on it";
+        atTheGround = atTheGround || std::fabs(corner.above) < 1e-5f;
+        atTheEnd = atTheEnd || std::fabs(corner.above - reach) < 1e-5f;
+    }
+    EXPECT_TRUE(atTheGround) << "cut along the ground: all of the ground shows from there down";
+    EXPECT_TRUE(atTheEnd);
+}
+
+// Nothing of a triangle over the ground's reach, nor of one deep under the
+// ground.
+TEST(GroundFeet, ATriangleAwayFromTheGroundHasNoFoot)
+{
+    const FootCorner over[3] = { WallCorner(0.0f, 0.5f), WallCorner(1.0f, 0.6f), WallCorner(0.5f, 2.0f) };
+    const FootCorner deep[3] = { WallCorner(0.0f, -3.0f), WallCorner(1.0f, -2.0f), WallCorner(0.5f, -1.0f) };
+    for (const FootCorner* triangle : { over, deep })
+    {
+        const FootPieces pieces = CutFoot(triangle, 0.4f);
+        EXPECT_LT(pieces.counts[0], 3);
+        EXPECT_LT(pieces.counts[1], 3);
+    }
+}
+
+// Two triangles that share an edge make the same corners on it, bit for
+// bit, whichever way round each has the edge: the feet weld them into one.
+TEST(GroundFeet, TwoTrianglesCutTheirSharedEdgeAlike)
+{
+    const FootCorner low = WallCorner(0.3f, -1.7f), high = WallCorner(0.9f, 2.3f);
+    const FootCorner left[3] = { low, high, WallCorner(-1.0f, 0.2f) };
+    const FootCorner right[3] = { high, low, WallCorner(2.0f, 0.1f) };
+    const FootPieces a = CutFoot(left, 0.4f);
+    const FootPieces b = CutFoot(right, 0.4f);
+    // The shared edge's corners: on the line from `low` to `high`.
+    const auto onEdge = [&](const FootCorner& corner)
+    {
+        const float t = (corner.position.y - low.position.y) / (high.position.y - low.position.y);
+        return std::fabs(corner.position.x - (low.position.x + (high.position.x - low.position.x) * t)) < 1e-4f;
+    };
+    int shared = 0;
+    for (int piece = 0; piece < 2; ++piece)
+    {
+        for (int i = 0; i < a.counts[piece]; ++i)
+        {
+            if (!onEdge(a.corners[piece][i]))
+            {
+                continue;
+            }
+            bool same = false;
+            for (int j = 0; j < b.counts[piece]; ++j)
+            {
+                same = same || std::memcmp(&a.corners[piece][i].position, &b.corners[piece][j].position,
+                                           sizeof(Deki::Vector3)) == 0;
+            }
+            EXPECT_TRUE(same) << "piece " << piece << " corner " << i;
+            ++shared;
+        }
+    }
+    EXPECT_GE(shared, 4) << "the edge crosses the ground and both ends of the band";
 }

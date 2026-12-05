@@ -1,0 +1,88 @@
+#include "GroundFeet.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace DekiPlacement
+{
+
+namespace
+{
+
+/// The corner where the edge between `a` and `b` crosses `level` over the
+/// ground. Made from the lower one up, so two triangles that share the edge
+/// make the same corner.
+FootCorner Between(const FootCorner& a, const FootCorner& b, float level)
+{
+    const FootCorner& low = a.above <= b.above ? a : b;
+    const FootCorner& high = a.above <= b.above ? b : a;
+    const float span = high.above - low.above;
+    const float t = span > 1e-9f ? std::min(std::max((level - low.above) / span, 0.0f), 1.0f) : 0.0f;
+    FootCorner made;
+    made.position = low.position + (high.position - low.position) * t;
+    const Deki::Vector3 normal = low.normal + (high.normal - low.normal) * t;
+    made.normal = normal.Dot(normal) > 1e-12f ? normal.Normalized() : low.normal;
+    made.place = low.place + (high.place - low.place) * t;
+    made.above = level;
+    return made;
+}
+
+/// What of the `count` corners of `from` lies under `level` (or over it),
+/// into `to`; how many corners that is. A corner on the line is on both sides.
+int Cut(const FootCorner* from, int count, float level, bool under, FootCorner* to)
+{
+    int kept = 0;
+    for (int i = 0; i < count && kept < kMostFootCorners; ++i)
+    {
+        const FootCorner& here = from[i];
+        const FootCorner& next = from[(i + 1) % count];
+        const bool hereIn = under ? here.above <= level : here.above >= level;
+        const bool nextIn = under ? next.above <= level : next.above >= level;
+        if (hereIn)
+        {
+            to[kept++] = here;
+        }
+        if (hereIn != nextIn && kept < kMostFootCorners)
+        {
+            to[kept++] = Between(here, next, level);
+        }
+    }
+    return kept;
+}
+
+}  // namespace
+
+float GroundShare(float above, float height)
+{
+    if (height <= 0.0f || above >= height)
+    {
+        return 0.0f;
+    }
+    return 1.0f - std::max(above, 0.0f) / height;
+}
+
+FootPieces CutFoot(const FootCorner triangle[3], float reach)
+{
+    FootPieces pieces;
+    if (reach <= 0.0f)
+    {
+        return pieces;
+    }
+    const float under = -reach * kFootUnder;
+    const float lowest = std::min({ triangle[0].above, triangle[1].above, triangle[2].above });
+    const float highest = std::max({ triangle[0].above, triangle[1].above, triangle[2].above });
+    if (lowest >= reach || highest <= under)
+    {
+        return pieces;
+    }
+    // The band from a little under the ground to where its reach ends, then
+    // in two along the ground: all of the ground from there down.
+    FootCorner upTo[kMostFootCorners], band[kMostFootCorners];
+    int count = Cut(triangle, 3, reach, true, upTo);
+    count = Cut(upTo, count, under, false, band);
+    pieces.counts[0] = Cut(band, count, 0.0f, true, pieces.corners[0]);
+    pieces.counts[1] = Cut(band, count, 0.0f, false, pieces.corners[1]);
+    return pieces;
+}
+
+}  // namespace DekiPlacement

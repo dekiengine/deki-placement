@@ -366,6 +366,7 @@ public:
         changed |= ui.Checkbox(Tr("Random Turn"), &kind.randomTurn);
         changed |= ui.SliderField(Tr("Lean"), &kind.lean, 0.0f, 1.0f);
         changed |= ui.SliderField(Tr("Sink"), &kind.sink, 0.0f, 0.5f);
+        changed |= ui.SliderField(Tr("Blend"), &kind.blend, 0.0f, 1.0f);
         {
             const std::string farPath = AssetDatabase::GUIDToAssetPath(kind.farModel);
             const std::string farName =
@@ -725,6 +726,7 @@ public:
 "randomTurn":{"type":"boolean"},
 "lean":{"type":"number","description":"0 to 1: how far the kind's objects tip with the slope"},
 "sink":{"type":"number","description":"How far they are set into the ground, as a share of their height"},
+"blend":{"type":"number","description":"How far up them the ground reaches, as a share of their height: their feet are drawn as the ground they stand in (0: none; such a kind does not sway)"},
 "farModel":{"type":"string","description":"Sets the kind's: a model drawn in its place far off (GUID or project path; empty for none)"},
 "midModel":{"type":"string","description":"Sets the kind's: a lighter model with the same outline drawn in its place in between (GUID or project path; empty for none)"},
 "farImpostor":{"type":"string","description":"Sets the kind's: an .impostor drawn in its place far off, in place of the far model (GUID or project path; empty for none). bake_impostor with model makes one"},
@@ -818,6 +820,7 @@ public:
             }
             laid.lean = args.value("lean", laid.lean);
             laid.sink = args.value("sink", laid.sink);
+            laid.blend = args.value("blend", laid.blend);
             // Enough tries to fill the disc: several for each object it has room for.
             const int fill = static_cast<int>(radius * radius / (laid.spacing * laid.spacing) * 30.0f) + 8;
             PlacementChance chance;
@@ -918,6 +921,7 @@ public:
                                   { "sizeMax", kind.sizeMax },
                                   { "lean", kind.lean },
                                   { "sink", kind.sink },
+                                  { "blend", kind.blend },
                                   { "farModel", AssetDatabase::GUIDToAssetPath(kind.farModel) },
                                   { "midModel", AssetDatabase::GUIDToAssetPath(kind.midModel) },
                                   { "farImpostor", AssetDatabase::GUIDToAssetPath(kind.farImpostor) } });

@@ -107,6 +107,10 @@ public:
 
     const Deki3D::Mesh3D* ProvideMesh() override;
     const Deki3D::Mesh3D* ProvideMeshSeen(const Deki3D::MeshView& view, float pixelsAcross) override;
+    /// The feet of the blended kinds' objects near the eye, drawn over them
+    /// as the ground they stand in.
+    const Deki3D::Mesh3D* ProvideLaidOver(const Deki3D::MeshView& view, float pixelsAcross,
+                                          const Deki3D::Material3D*& outMaterials, uint16_t& outCount) override;
     const Deki3D::Material3D* ProvideMaterials(uint16_t& outCount) override;
 
     /// How many objects are made, and the triangles the last view drew.
@@ -138,6 +142,16 @@ private:
         // A far model's or impostor's: drawn far off only, with the other
         // far squares' of its material (StandIn).
         bool standIn = false;
+    };
+
+    // The feet of a square's objects of one blended kind
+    // (PlacementKind::blend), in the feet's own mesh.
+    struct Feet
+    {
+        uint32_t first = 0;  // in m_FootIndices
+        uint32_t count = 0;
+        uint32_t square = 0;
+        float reach = 0.0f;  // how far up its objects the ground reaches, at most
     };
 
     // A square's far models and impostors in one material: their indices
@@ -197,6 +211,15 @@ private:
     Deki3D::Mesh3D m_Mesh;
     Deki3D::Mesh3D m_SeenMesh;
     Deki::Buffer<Deki3D::VertexPNTC> m_Vertices;
+    // The blended kinds' feet: a mesh of their own, laid over the objects
+    // with the Terrain's GroundCoat (ProvideLaidOver). Their corners carry
+    // the ground's layers, which the objects' own have no room for.
+    Deki3D::Mesh3D m_FootMesh;
+    Deki::Buffer<Deki3D::VertexPNTCD> m_FootVertices;
+    Deki::Buffer<uint32_t> m_FootIndices;
+    std::vector<Feet> m_Feet;                   // square after square
+    std::vector<Deki3D::Submesh3D> m_FeetSeen;  // what the last view draws of them
+    Deki3D::Material3D m_Coat;                  // the ground's material, as the Terrain gave it last
     Deki::Buffer<uint32_t> m_Indices;
     std::vector<Deki3D::Material3D> m_Materials;
     std::vector<Square> m_Squares;

@@ -20,7 +20,7 @@
 namespace DekiPlacement
 {
 
-constexpr uint32_t kPlacementSourceVersion = 4;
+constexpr uint32_t kPlacementSourceVersion = 5;
 
 struct PlacementSourceKind
 {
@@ -36,6 +36,8 @@ struct PlacementSourceKind
     // How every object of the kind sits (PlacementKind's lean and sink).
     float lean = 0.0f;
     float sink = 0.0f;
+    // How far up each object the ground reaches (PlacementKind's blend).
+    float blend = 0.0f;
     // The models drawn in its place far off and in between (PlacementKind's
     // farModel and midModel), by their GUIDs; empty for none.
     std::string farModel;

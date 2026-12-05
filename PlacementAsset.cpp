@@ -171,11 +171,13 @@ bool PlacementAsset::LoadFromMemory(const uint8_t* data, size_t size)
         return Fail("not a baked placement of this version");
     }
     // Version 1: kinds without far models; 2: without mid models; 3 and 4:
-    // without far impostors.
+    // without far impostors; 5: without blend.
     const bool first = header.version == 1;
+    const size_t unblended = sizeof(PlacementKind) - sizeof(float);
     const size_t kindBytes = first                 ? sizeof(PlacementKindV1)
-                             : header.version == 2 ? sizeof(PlacementKind) - 2 * kGuidChars
-                             : header.version < 5  ? sizeof(PlacementKind) - kGuidChars
+                             : header.version == 2 ? unblended - 2 * kGuidChars
+                             : header.version < 5  ? unblended - kGuidChars
+                             : header.version == 5 ? unblended
                                                    : sizeof(PlacementKind);
     const uint64_t bytes = sizeof(header) + static_cast<uint64_t>(header.kindCount) * kindBytes +
                            static_cast<uint64_t>(header.placementCount) * sizeof(PlacedObject) +
