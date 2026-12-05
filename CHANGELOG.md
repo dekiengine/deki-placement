@@ -3,7 +3,7 @@
 Notable changes to `deki-placement`. Engine and editor changes are in the
 [engine changelog](https://github.com/dekiengine/deki-engine/blob/master/CHANGELOG.md).
 
-## Unreleased
+## 0.50.0
 
 ### Changed
 - **Far shadows from the far look**: into the sun's far map (deki-3d) each
