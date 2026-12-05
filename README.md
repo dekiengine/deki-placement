@@ -86,10 +86,13 @@ model's parts with holes, or laid over what is behind them, get none.
 The shade is in two parts, drawn dark and see-through with no texture and
 no light (`FootShade`). On the ground, a ring of triangles round each
 foot, out from every edge where the model meets the ground, six times as
-far as the ground reaches up it. On the model, its own triangles again
-from the ground up, three times as high as the ground reaches, and lighter
-than the ring. Both fall off fast and then slowly (`ShadeLeft`), so there
-is no edge to see where they end, and both come and go with the feet.
+far as the ground reaches up it, falling off fast and then slowly
+(`ShadeLeft`), so there is no edge to see where it ends. On the model, its
+own triangles again from the ground up, twice as high as the ground
+reaches, lighter than the ring and fading between their corners. A corner
+of shade costs a small GPU as much as a corner of the model, so the shade
+is kept to few of them, and a Placement draws it only for the squares
+round the camera, nearer than it draws the feet.
 
 ## How they are drawn
 

@@ -90,6 +90,10 @@ struct KindModel
 /// Feet the ground reaches fewer pixels up than this are not drawn.
 constexpr float kFewestFootPixels = 2.0f;
 
+/// Nor their shade under this many: it is as many corners as the feet, and
+/// faint from afar, so only the squares round the eye have it.
+constexpr float kFewestShadePixels = 4.0f;
+
 /// Whether this build draws impostor cards: their shader runs on a GPU.
 constexpr bool kDrawsCards =
 #ifdef DEKI_CAPABILITY_OPENGL
@@ -1157,7 +1161,10 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView
         high = Deki::Vector3(std::max(high.x, square.high.x), std::max(high.y, square.high.y),
                              std::max(high.z, square.high.z));
         seen(m_FeetSeen, feet.first, feet.count);
-        seen(m_RingsSeen, feet.ringFirst, feet.ringCount);
+        if (feet.reach * view.pixelsAtOne >= std::max(smallest, kFewestShadePixels) * away)
+        {
+            seen(m_RingsSeen, feet.ringFirst, feet.ringCount);
+        }
     }
     if (m_FeetSeen.empty())
     {

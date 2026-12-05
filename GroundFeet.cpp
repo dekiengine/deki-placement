@@ -99,25 +99,19 @@ void GroundFeet::Add(const FootCorner triangle[3], float reach)
         touch.wide = reach * kShadeWide;
         m_Touches.push_back(touch);
     }
-    // The shade up the model: its triangles from the ground up, cut where
-    // the shade's middle is, so it fades between its corners as it does on
-    // the ground.
+    // The shade up the model: its triangles from the ground up, in one
+    // band that fades between its corners.
     const float up = reach * kShadeUp;
-    const float levels[3] = { 0.0f, up * kShadeMiddle, up };
-    for (int band = 0; band < 2; ++band)
+    FootCorner band[kMostFootCorners];
+    const int inBand = CutBand(triangle, 0.0f, up, band);
+    if (inBand >= 3)
     {
-        FootCorner cut[kMostFootCorners];
-        const int corners = CutBand(triangle, levels[band], levels[band + 1], cut);
-        if (corners < 3)
-        {
-            continue;
-        }
         uint32_t index[kMostFootCorners];
-        for (int i = 0; i < corners; ++i)
+        for (int i = 0; i < inBand; ++i)
         {
-            index[i] = ShadeCorner(cut[i], up);
+            index[i] = ShadeCorner(band[i], up);
         }
-        for (int i = 1; i + 1 < corners; ++i)
+        for (int i = 1; i + 1 < inBand; ++i)
         {
             if (index[0] != index[i] && index[i] != index[i + 1] && index[i + 1] != index[0])
             {

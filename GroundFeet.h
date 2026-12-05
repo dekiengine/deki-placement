@@ -83,10 +83,12 @@ constexpr float kShadeAtMiddle = 0.42f;
 constexpr float kShadeLift = 0.015f;
 
 /// How far up the model its shade climbs, as a share of how far the ground
-/// reaches up it: the crease is dark on both sides. And how much of the
-/// ground's shade the model gets at the ground: its underside there is
-/// dark already, and all of it drew a black line round the foot.
-constexpr float kShadeUp = 3.0f;
+/// reaches up it: the crease is dark on both sides. In one band, fading
+/// between its corners: a corner of shade costs a small GPU as much as a
+/// corner of the model, so the band is not cut again at its middle. And how
+/// much of the ground's shade the model gets at the ground: its underside
+/// there is dark already, and all of it drew a black line round the foot.
+constexpr float kShadeUp = 2.0f;
 constexpr float kShadeOnModel = 0.6f;
 
 /// How much of the shade is left `along` its way, 0 where the model meets
