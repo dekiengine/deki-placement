@@ -395,6 +395,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
     m_Feet.clear();
     uint64_t footVertexCount = 0;
     uint64_t footIndexCount = 0;
+    uint64_t ringIndexCount = 0;
     std::vector<FootCorner> footCorners;
     int footSquare = -1;  // the squares counted as the merge below makes them
     uint32_t footSquares = 0;
@@ -463,21 +464,25 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                     }
                 }
             }
+            feet.back().LayShade();
             Feet made;
             made.first = static_cast<uint32_t>(footIndexCount);
             made.count = static_cast<uint32_t>(feet.back().Indices().size());
+            made.ringFirst = static_cast<uint32_t>(ringIndexCount);
+            made.ringCount = static_cast<uint32_t>(feet.back().Shade().size());
             made.square = footSquares - 1;
             made.reach = furthest;
             m_Feet.push_back(made);
             footVertexCount += feet.back().Corners().size();
             footIndexCount += feet.back().Indices().size();
+            ringIndexCount += feet.back().Shade().size();
         }
         run = end;
     }
     m_FootMesh = Deki3D::Mesh3D{};
-    if (footIndexCount == 0 || footVertexCount > 0xFFFFFFFFull || footIndexCount > 0xFFFFFFFFull ||
+    if (footIndexCount == 0 || footVertexCount > 0xFFFFFFFFull || footIndexCount + ringIndexCount > 0xFFFFFFFFull ||
         !m_FootVertices.Allocate(static_cast<size_t>(footVertexCount), Deki::Memory::External) ||
-        !m_FootIndices.Allocate(static_cast<size_t>(footIndexCount), Deki::Memory::External))
+        !m_FootIndices.Allocate(static_cast<size_t>(footIndexCount + ringIndexCount), Deki::Memory::External))
     {
         m_FootVertices.Reset();
         m_FootIndices.Reset();
@@ -485,18 +490,30 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
     }
     else
     {
+        // Every run's feet, then every run's ring: the feet of squares that
+        // follow each other stay one draw.
         uint32_t corner = 0;
         uint32_t at = 0;
+        uint32_t ringAt = static_cast<uint32_t>(footIndexCount);
         for (const GroundFeet& run : feet)
         {
             for (const uint32_t i : run.Indices())
             {
                 m_FootIndices[at++] = corner + i;
             }
+            for (const uint32_t i : run.Shade())
+            {
+                m_FootIndices[ringAt++] = corner + i;
+            }
             std::memcpy(m_FootVertices.Data() + corner, run.Corners().data(),
                         run.Corners().size() * sizeof(Deki3D::VertexPNTCD));
             corner += static_cast<uint32_t>(run.Corners().size());
         }
+        for (Feet& made : m_Feet)
+        {
+            made.ringFirst += static_cast<uint32_t>(footIndexCount);
+        }
+        at = ringAt;
         m_FootMesh.vertices = m_FootVertices.Data();
         m_FootMesh.vertexCount = corner;
         m_FootMesh.layout = Deki3D::LayoutPNTCD();
@@ -1101,6 +1118,24 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView
     // The feet of the squares in view, where the ground's reach up them is
     // no smaller on the screen than Smallest: a few squares round the eye.
     m_FeetSeen.clear();
+    m_RingsSeen.clear();
+    // One draw for runs that follow each other.
+    const auto seen = [](std::vector<Deki3D::Submesh3D>& parts, uint32_t first, uint32_t count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+        if (!parts.empty() && parts.back().firstIndex + parts.back().indexCount == first)
+        {
+            parts.back().indexCount += count;
+            return;
+        }
+        Deki3D::Submesh3D part;
+        part.firstIndex = first;
+        part.indexCount = count;
+        parts.push_back(part);
+    };
     Deki::Vector3 low(1e30f, 1e30f, 1e30f);
     Deki::Vector3 high(-1e30f, -1e30f, -1e30f);
     const float far = std::max(distance, 1.0f);
@@ -1121,16 +1156,8 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView
             Deki::Vector3(std::min(low.x, square.low.x), std::min(low.y, square.low.y), std::min(low.z, square.low.z));
         high = Deki::Vector3(std::max(high.x, square.high.x), std::max(high.y, square.high.y),
                              std::max(high.z, square.high.z));
-        // One draw for runs that follow each other.
-        if (!m_FeetSeen.empty() && m_FeetSeen.back().firstIndex + m_FeetSeen.back().indexCount == feet.first)
-        {
-            m_FeetSeen.back().indexCount += feet.count;
-            continue;
-        }
-        Deki3D::Submesh3D part;
-        part.firstIndex = feet.first;
-        part.indexCount = feet.count;
-        m_FeetSeen.push_back(part);
+        seen(m_FeetSeen, feet.first, feet.count);
+        seen(m_RingsSeen, feet.ringFirst, feet.ringCount);
     }
     if (m_FeetSeen.empty())
     {
@@ -1138,16 +1165,23 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView
     }
     // The ground's material as the Terrain has it this frame.
     DekiTerrain::TerrainComponent* terrain = TerrainOf(GetOwner());
-    if (!terrain || !terrain->GroundCoat(m_Coat))
+    if (!terrain || !terrain->GroundCoat(m_FootMaterials[0]))
     {
         return nullptr;
+    }
+    // After the feet as the ground, their shade's rings round them.
+    m_FootMaterials[1] = FootShade();
+    for (Deki3D::Submesh3D& part : m_RingsSeen)
+    {
+        part.materialIndex = 1;
+        m_FeetSeen.push_back(part);
     }
     m_FootMesh.submeshes = m_FeetSeen.data();
     m_FootMesh.submeshCount = static_cast<uint16_t>(std::min<size_t>(m_FeetSeen.size(), 0xFFFFu));
     m_FootMesh.boundsMin = low;
     m_FootMesh.boundsMax = high;
-    outMaterials = &m_Coat;
-    outCount = 1;
+    outMaterials = m_FootMaterials;
+    outCount = 2;
     return &m_FootMesh;
 }
 

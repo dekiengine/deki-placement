@@ -85,4 +85,53 @@ FootPieces CutFoot(const FootCorner triangle[3], float reach)
     return pieces;
 }
 
+bool TouchOf(const FootCorner triangle[3], const FootPieces& pieces, Deki::Vector3 ends[2], Deki::Vector3& out)
+{
+    // The edge of its piece over the ground that lies along the ground.
+    const FootCorner* over = pieces.corners[1];
+    const int count = pieces.counts[1];
+    for (int i = 0; i < count && count >= 3; ++i)
+    {
+        const FootCorner& a = over[i];
+        const FootCorner& b = over[(i + 1) % count];
+        const FootCorner& beyond = over[(i + 2) % count];
+        if (a.above != 0.0f || b.above != 0.0f || beyond.above <= 0.0f)
+        {
+            continue;
+        }
+        Deki::Vector3 along = b.place - a.place;
+        along.y = 0.0f;
+        const float length = along.Length();
+        if (length < 1e-6f)
+        {
+            continue;
+        }
+        out = Deki::Vector3(along.z / length, 0.0f, -along.x / length);
+        // The way the triangle faces, by its corners' normals, whichever
+        // way round its corners go.
+        Deki::Vector3 face = (triangle[1].place - triangle[0].place).Cross(triangle[2].place - triangle[0].place);
+        const Deki::Vector3 inMesh =
+            (triangle[1].position - triangle[0].position).Cross(triangle[2].position - triangle[0].position);
+        if (inMesh.Dot(triangle[0].normal + triangle[1].normal + triangle[2].normal) < 0.0f)
+        {
+            face = face * -1.0f;
+        }
+        float side = out.x * face.x + out.z * face.z;
+        if (std::fabs(side) <= 1e-4f * face.Length())
+        {
+            // It lies flat: away from what of it is over the ground.
+            const Deki::Vector3 inward = beyond.place - a.place;
+            side = -(out.x * inward.x + out.z * inward.z);
+        }
+        if (side < 0.0f)
+        {
+            out = out * -1.0f;
+        }
+        ends[0] = a.place;
+        ends[1] = b.place;
+        return true;
+    }
+    return false;
+}
+
 }  // namespace DekiPlacement

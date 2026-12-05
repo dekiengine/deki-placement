@@ -73,10 +73,13 @@ private:
     bool m_Made = false;
     float m_FootShare = 0.0f;  // the foot's height over the model's size
     Deki3D::Mesh3D m_Mesh;     // the foot, in the model's space
-    Deki3D::Submesh3D m_Part;
+    // The foot as the ground, then its shade's ring on the ground
+    // (GroundFeet).
+    Deki3D::Submesh3D m_Parts[2];
     Deki::Buffer<Deki3D::VertexPNTCD> m_Vertices;
     Deki::Buffer<uint8_t> m_Indices;  // 16-bit while the corners fit
-    Deki3D::Material3D m_Coat;        // the ground's material, as the Terrain gave it last
+    // The ground's material, as the Terrain gave it last, and the shade's.
+    Deki3D::Material3D m_Materials[2];
 };
 
 }  // namespace DekiPlacement

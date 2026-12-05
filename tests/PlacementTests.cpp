@@ -370,3 +370,31 @@ TEST(GroundFeet, TwoTrianglesCutTheirSharedEdgeAlike)
     }
     EXPECT_GE(shared, 4) << "the edge crosses the ground and both ends of the band";
 }
+
+// A wall that crosses the ground meets it along a line, and its shade goes
+// out from there the way the wall faces, whichever way round its corners go.
+TEST(GroundFeet, AWallsShadeGoesOutTheWayItFaces)
+{
+    const FootCorner wall[3] = { WallCorner(0.0f, -2.0f), WallCorner(1.0f, -2.0f), WallCorner(0.5f, 3.0f) };
+    const FootCorner turned[3] = { wall[1], wall[0], wall[2] };
+    for (const FootCorner* triangle : { wall, turned })
+    {
+        const FootPieces pieces = CutFoot(triangle, 0.4f);
+        Deki::Vector3 ends[2], out;
+        ASSERT_TRUE(TouchOf(triangle, pieces, ends, out));
+        EXPECT_NEAR(ends[0].y, 0.0f, 1e-5f);
+        EXPECT_NEAR(ends[1].y, 0.0f, 1e-5f);
+        EXPECT_GT(std::fabs(ends[1].x - ends[0].x), 0.1f) << "along the wall";
+        EXPECT_NEAR(out.x, 0.0f, 1e-5f);
+        EXPECT_NEAR(out.y, 0.0f, 1e-5f);
+        EXPECT_NEAR(out.z, 1.0f, 1e-5f) << "as the wall's normal";
+    }
+}
+
+// A triangle that does not cross the ground has no edge on it.
+TEST(GroundFeet, ATriangleOverTheGroundTouchesNothing)
+{
+    const FootCorner over[3] = { WallCorner(0.0f, 0.1f), WallCorner(1.0f, 0.1f), WallCorner(0.5f, 3.0f) };
+    Deki::Vector3 ends[2], out;
+    EXPECT_FALSE(TouchOf(over, CutFoot(over, 0.4f), ends, out));
+}

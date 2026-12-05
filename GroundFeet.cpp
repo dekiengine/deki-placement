@@ -55,6 +55,17 @@ uint32_t GroundFeet::Corner(const FootCorner& corner, float reach)
     return index;
 }
 
+Deki3D::Material3D FootShade()
+{
+    Deki3D::Material3D shade;
+    shade.tint = 0xFF000000u;
+    shade.shading = Deki3D::ShadingModel::Unlit;
+    shade.doubleSided = true;
+    shade.opacity = kShade;
+    shade.coat = true;
+    return shade;
+}
+
 void GroundFeet::Add(const FootCorner triangle[3], float reach)
 {
     if (reach <= 0.0f)
@@ -62,6 +73,13 @@ void GroundFeet::Add(const FootCorner triangle[3], float reach)
         return;
     }
     const FootPieces pieces = CutFoot(triangle, reach);
+    // Where it meets the ground, its shade goes out from.
+    Touch touch;
+    if (TouchOf(triangle, pieces, touch.ends, touch.out))
+    {
+        touch.wide = reach * kShadeWide;
+        m_Touches.push_back(touch);
+    }
     for (int piece = 0; piece < 2; ++piece)
     {
         const int corners = pieces.counts[piece];
@@ -83,6 +101,81 @@ void GroundFeet::Add(const FootCorner triangle[3], float reach)
             }
         }
     }
+}
+
+void GroundFeet::LayShade(PlaceInMesh inMesh, const void* context)
+{
+    // Where edges meet: the way out there is between theirs, and as much
+    // further as they turn away from it, so the ring's outer edge runs
+    // straight along each.
+    struct Meet
+    {
+        Deki::Vector3 out;
+        float least = 1.0f;  // how little an edge faces that way
+        uint32_t first = 0;  // its three corners, from the model out
+        bool made = false;
+    };
+    const auto keyOf = [](const Deki::Vector3& place)
+    {
+        Key key{};
+        std::memcpy(key.at, &place, sizeof(float) * 3);
+        return key;
+    };
+    std::unordered_map<Key, Meet, KeyHash> meets;
+    for (const Touch& touch : m_Touches)
+    {
+        for (const Deki::Vector3& end : touch.ends)
+        {
+            Meet& meet = meets[keyOf(end)];
+            meet.out = meet.out + touch.out;
+        }
+    }
+    for (auto& [key, meet] : meets)
+    {
+        const float length = meet.out.Length();
+        meet.out = length > 1e-6f ? meet.out * (1.0f / length) : Deki::Vector3(0.0f, 0.0f, 0.0f);
+    }
+    for (const Touch& touch : m_Touches)
+    {
+        for (const Deki::Vector3& end : touch.ends)
+        {
+            Meet& meet = meets[keyOf(end)];
+            meet.least = std::min(meet.least, meet.out.Dot(touch.out));
+        }
+    }
+    static const float kSteps[3] = { 0.0f, kShadeMiddle, 1.0f };
+    static const float kShows[3] = { 1.0f, kShadeAtMiddle, 0.0f };
+    for (const Touch& touch : m_Touches)
+    {
+        uint32_t first[2];
+        for (int e = 0; e < 2; ++e)
+        {
+            Meet& meet = meets[keyOf(touch.ends[e])];
+            if (!meet.made)
+            {
+                meet.made = true;
+                meet.first = static_cast<uint32_t>(m_Corners.size());
+                const float reach = touch.wide / std::max(meet.least, kShadeSharpest);
+                for (int step = 0; step < 3; ++step)
+                {
+                    Deki::Vector3 place = touch.ends[e] + meet.out * (reach * kSteps[step]);
+                    place.y = m_Terrain.HeightAt(place.x, place.z) + kShadeLift;
+                    Deki3D::VertexPNTCD made{};
+                    made.position = inMesh ? inMesh(context, place) : place;
+                    made.normal = Deki::Vector3(0.0f, 1.0f, 0.0f);
+                    made.color = static_cast<uint32_t>(std::lround(kShows[step] * 255.0f)) << 24;
+                    m_Corners.push_back(made);
+                }
+            }
+            first[e] = meet.first;
+        }
+        for (uint32_t step = 0; step < 2; ++step)
+        {
+            const uint32_t a = first[0] + step, b = first[1] + step;
+            m_Shade.insert(m_Shade.end(), { a, b, b + 1, a, b + 1, a + 1 });
+        }
+    }
+    m_Touches.clear();
 }
 
 DekiTerrain::TerrainComponent* TerrainOf(const Deki::Object* owner)

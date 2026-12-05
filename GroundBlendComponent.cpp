@@ -104,12 +104,13 @@ const Deki3D::Mesh3D* GroundBlendComponent::ProvideLaidOver(const Deki3D::MeshVi
     DekiTerrain::TerrainComponent* terrain = TerrainOf(owner);
     // Far off the foot is a pixel or two high: the model alone, then.
     if (!model || !Refresh(*model, materials, materialCount, terrain) || pixelsAcross * m_FootShare < kFewestPixels ||
-        !terrain->GroundCoat(m_Coat))
+        !terrain->GroundCoat(m_Materials[0]))
     {
         return nullptr;
     }
-    outMaterials = &m_Coat;
-    outCount = 1;
+    m_Materials[1] = FootShade();
+    outMaterials = m_Materials;
+    outCount = 2;
     return &m_Mesh;
 }
 
@@ -188,10 +189,25 @@ bool GroundBlendComponent::CutFoot(const Deki3D::Mesh3D& model, const Deki3D::Ma
             feet.Add(triangle, reach);
         }
     }
+    // The shade's ring on the ground, brought into the model's space.
+    struct Spaces
+    {
+        const Stance& own;
+        const Stance& ground;
+    };
+    const Spaces spaces{ own, ground };
+    feet.LayShade(
+        [](const void* context, const Deki::Vector3& place)
+        {
+            const Spaces& in = *static_cast<const Spaces*>(context);
+            return in.own.In(in.ground.Out(place));
+        },
+        &spaces);
     const size_t cornerCount = feet.Corners().size();
-    const size_t indexCount = feet.Indices().size();
+    const size_t footCount = feet.Indices().size();
+    const size_t indexCount = footCount + feet.Shade().size();
     const size_t indexBytes = cornerCount > 0xFFFFu ? sizeof(uint32_t) : sizeof(uint16_t);
-    if (indexCount == 0 || cornerCount > 0xFFFFFFFFull || indexCount > 0xFFFFFFFFull ||
+    if (footCount == 0 || cornerCount > 0xFFFFFFFFull || indexCount > 0xFFFFFFFFull ||
         !m_Vertices.Allocate(cornerCount, Deki::Memory::External) ||
         !m_Indices.Allocate(indexCount * indexBytes, Deki::Memory::External))
     {
@@ -209,19 +225,25 @@ bool GroundBlendComponent::CutFoot(const Deki3D::Mesh3D& model, const Deki3D::Ma
     }
     for (size_t i = 0; i < indexCount; ++i)
     {
+        const uint32_t index = i < footCount ? feet.Indices()[i] : feet.Shade()[i - footCount];
         if (indexBytes == sizeof(uint32_t))
         {
-            std::memcpy(m_Indices.Data() + i * sizeof(uint32_t), &feet.Indices()[i], sizeof(uint32_t));
+            std::memcpy(m_Indices.Data() + i * sizeof(uint32_t), &index, sizeof(uint32_t));
         }
         else
         {
-            const uint16_t narrow = static_cast<uint16_t>(feet.Indices()[i]);
+            const uint16_t narrow = static_cast<uint16_t>(index);
             std::memcpy(m_Indices.Data() + i * sizeof(uint16_t), &narrow, sizeof(narrow));
         }
     }
 
-    m_Part = Deki3D::Submesh3D{};
-    m_Part.indexCount = static_cast<uint32_t>(indexCount);
+    // The foot as the ground, then the shade's ring that follows it.
+    m_Parts[0] = Deki3D::Submesh3D{};
+    m_Parts[0].indexCount = static_cast<uint32_t>(footCount);
+    m_Parts[1] = Deki3D::Submesh3D{};
+    m_Parts[1].firstIndex = static_cast<uint32_t>(footCount);
+    m_Parts[1].indexCount = static_cast<uint32_t>(indexCount - footCount);
+    m_Parts[1].materialIndex = 1;
     m_Mesh = Deki3D::Mesh3D{};
     m_Mesh.vertices = m_Vertices.Data();
     m_Mesh.vertexCount = static_cast<uint32_t>(cornerCount);
@@ -229,8 +251,8 @@ bool GroundBlendComponent::CutFoot(const Deki3D::Mesh3D& model, const Deki3D::Ma
     m_Mesh.indices = m_Indices.Data();
     m_Mesh.indexCount = static_cast<uint32_t>(indexCount);
     m_Mesh.indexBytes = static_cast<uint8_t>(indexBytes);
-    m_Mesh.submeshes = &m_Part;
-    m_Mesh.submeshCount = 1;
+    m_Mesh.submeshes = m_Parts;
+    m_Mesh.submeshCount = indexCount > footCount ? 2 : 1;
     m_Mesh.boundsMin = low;
     m_Mesh.boundsMax = high;
     m_Mesh.revision = Deki3D::NextRevision();

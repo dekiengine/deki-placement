@@ -150,6 +150,10 @@ private:
     {
         uint32_t first = 0;  // in m_FootIndices
         uint32_t count = 0;
+        // Their shade's ring on the ground (GroundFeet::LayShade), after
+        // every run's feet in m_FootIndices.
+        uint32_t ringFirst = 0;
+        uint32_t ringCount = 0;
         uint32_t square = 0;
         float reach = 0.0f;  // how far up its objects the ground reaches, at most
     };
@@ -218,8 +222,12 @@ private:
     Deki::Buffer<Deki3D::VertexPNTCD> m_FootVertices;
     Deki::Buffer<uint32_t> m_FootIndices;
     std::vector<Feet> m_Feet;                   // square after square
-    std::vector<Deki3D::Submesh3D> m_FeetSeen;  // what the last view draws of them
-    Deki3D::Material3D m_Coat;                  // the ground's material, as the Terrain gave it last
+    // What the last view draws of them: the feet as the ground, then
+    // their shade's rings.
+    std::vector<Deki3D::Submesh3D> m_FeetSeen;
+    std::vector<Deki3D::Submesh3D> m_RingsSeen;
+    // The ground's material, as the Terrain gave it last, and the shade's.
+    Deki3D::Material3D m_FootMaterials[2];
     Deki::Buffer<uint32_t> m_Indices;
     std::vector<Deki3D::Material3D> m_Materials;
     std::vector<Square> m_Squares;
