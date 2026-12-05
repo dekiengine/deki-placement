@@ -1,6 +1,6 @@
 # deki-placement
 
-> **Experimental.** New and unreleased. The component's properties and the
+> **Experimental.** New in 0.50. The component's properties and the
 > file formats may change without a migration path.
 
 Models placed over the ground with a brush, for the Deki engine: rocks,
