@@ -69,8 +69,25 @@ PlacementSource TwoKinds()
 TEST(Placement, TheFileKeepsKindsAndObjects)
 {
     PlacementSource source = TwoKinds();
+    // Every setting of every kind its own, and none as a new kind has it: one
+    // the file drops, or mixes up with another, does not come back.
+    source.kinds[0].sizeMin = 0.6f;
+    source.kinds[0].sizeMax = 1.4f;
+    source.kinds[0].lean = 0.75f;
+    source.kinds[0].sink = 0.15f;
+    source.kinds[0].blend = 0.2f;
+    source.kinds[0].farModel = "rock-far-guid";
+    source.kinds[0].midModel = "rock-mid-guid";
+    source.kinds[0].farImpostor = "rock-impostor-guid";
+    source.kinds[1].sizeMin = 0.7f;
+    source.kinds[1].sizeMax = 1.9f;
     source.kinds[1].lean = 0.25f;
+    source.kinds[1].sink = 0.35f;
+    source.kinds[1].blend = 0.1f;
     source.kinds[1].randomTurn = false;
+    source.kinds[1].farModel = "tree-far-guid";
+    source.kinds[1].midModel = "tree-mid-guid";
+    source.kinds[1].farImpostor = "tree-impostor-guid";
     PlacementChance chance;
     // The trees first: once the rocks are down there is no room between them.
     ASSERT_GT(PlaceInDisc(source, 1, 10.0f, -4.0f, 20.0f, 20, 0.0f, chance), 0);
@@ -82,15 +99,78 @@ TEST(Placement, TheFileKeepsKindsAndObjects)
     std::string error;
     ASSERT_TRUE(DecodePlacementSource(bytes.data(), bytes.size(), read, error)) << error;
     ASSERT_EQ(read.kinds.size(), 2u);
-    EXPECT_EQ(read.kinds[1].model, "tree-guid");
-    EXPECT_FLOAT_EQ(read.kinds[1].lean, 0.25f);
-    EXPECT_FALSE(read.kinds[1].randomTurn);
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const PlacementSourceKind& was = source.kinds[k];
+        const PlacementSourceKind& is = read.kinds[k];
+        EXPECT_EQ(is.model, was.model) << "kind " << k;
+        EXPECT_FLOAT_EQ(is.sizeMin, was.sizeMin) << "kind " << k;
+        EXPECT_FLOAT_EQ(is.sizeMax, was.sizeMax) << "kind " << k;
+        EXPECT_EQ(is.randomTurn, was.randomTurn) << "kind " << k;
+        EXPECT_FLOAT_EQ(is.spacing, was.spacing) << "kind " << k;
+        EXPECT_FLOAT_EQ(is.lean, was.lean) << "kind " << k;
+        EXPECT_FLOAT_EQ(is.sink, was.sink) << "kind " << k;
+        EXPECT_FLOAT_EQ(is.blend, was.blend) << "kind " << k;
+        EXPECT_EQ(is.farModel, was.farModel) << "kind " << k;
+        EXPECT_EQ(is.midModel, was.midModel) << "kind " << k;
+        EXPECT_EQ(is.farImpostor, was.farImpostor) << "kind " << k;
+    }
     ASSERT_EQ(read.placements.size(), source.placements.size());
-    EXPECT_FLOAT_EQ(read.placements.back().x, source.placements.back().x);
-    EXPECT_EQ(read.placements.back().kind, source.placements.back().kind);
+    for (size_t i = 0; i < source.placements.size(); ++i)
+    {
+        const PlacedObject& was = source.placements[i];
+        const PlacedObject& is = read.placements[i];
+        EXPECT_FLOAT_EQ(is.x, was.x) << "object " << i;
+        EXPECT_FLOAT_EQ(is.z, was.z) << "object " << i;
+        EXPECT_FLOAT_EQ(is.turn, was.turn) << "object " << i;
+        EXPECT_FLOAT_EQ(is.size, was.size) << "object " << i;
+        EXPECT_EQ(is.kind, was.kind) << "object " << i;
+    }
 
     // A file cut short is not read.
     EXPECT_FALSE(DecodePlacementSource(bytes.data(), bytes.size() - 3, read, error));
+}
+
+// Nor is one that is not a placement, one from a later version than this,
+// or one with an object of a kind it has not.
+TEST(Placement, AFileThatIsNotAPlacementIsNotRead)
+{
+    PlacementSource source = TwoKinds();
+    PlacementChance chance;
+    ASSERT_GT(PlaceInDisc(source, 0, 0.0f, 0.0f, 20.0f, 20, 0.0f, chance), 0);
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(EncodePlacementSource(source, bytes));
+    PlacementSource read;
+    std::string error;
+
+    std::vector<uint8_t> other = bytes;
+    other[0] = 'X';  // the magic, "DSCS"
+    EXPECT_FALSE(DecodePlacementSource(other.data(), other.size(), read, error));
+
+    other = bytes;
+    other[4] = static_cast<uint8_t>(kPlacementSourceVersion + 1);  // the version, little-endian
+    EXPECT_FALSE(DecodePlacementSource(other.data(), other.size(), read, error));
+
+    // The last object's kind, two bytes before its last two.
+    other = bytes;
+    other[other.size() - 4] = 2;
+    EXPECT_FALSE(DecodePlacementSource(other.data(), other.size(), read, error));
+    EXPECT_TRUE(read.placements.empty());
+}
+
+// A model is one kind however often it is added, and there is room for so
+// many kinds.
+TEST(Placement, AModelIsAddedOnceAndNoMoreKindsThanFit)
+{
+    PlacementSource source = TwoKinds();
+    EXPECT_EQ(source.AddKind("tree-guid"), 1);
+    EXPECT_EQ(source.kinds.size(), 2u);
+    for (int k = 2; k < kMaxKinds; ++k)
+    {
+        ASSERT_EQ(source.AddKind("kind-" + std::to_string(k)), k);
+    }
+    EXPECT_EQ(source.AddKind("one-too-many"), -1);
+    EXPECT_EQ(source.kinds.size(), static_cast<size_t>(kMaxKinds));
 }
 
 TEST(Placement, AKindsBlendGoesThroughTheFileAndTheBake)
@@ -174,11 +254,25 @@ TEST(Placement, ShiftTakesOutWhatIsUnderTheBrush)
     PlacementChance chance;
     PlaceInDisc(source, 1, 0.0f, 0.0f, 30.0f, 60, 0.0f, chance);
     PlaceInDisc(source, 0, 0.0f, 0.0f, 30.0f, 2000, 0.0f, chance);
+    const auto under = [&](int kind)
+    {
+        int count = 0;
+        for (const PlacedObject& p : source.placements)
+        {
+            count += p.kind == kind && std::hypot(p.x, p.z) <= 10.0f ? 1 : 0;
+        }
+        return count;
+    };
+    const int rocks = under(0);
+    ASSERT_GT(rocks, 0);
     const size_t all = source.placements.size();
+    // Of one kind: the other kind's stay.
     const int trees = RemoveInDisc(source, 0.0f, 0.0f, 10.0f, 1);
     EXPECT_GT(trees, 0);
+    EXPECT_EQ(under(1), 0);
+    EXPECT_EQ(under(0), rocks);
     const int rest = RemoveInDisc(source, 0.0f, 0.0f, 10.0f);
-    EXPECT_GT(rest, 0);
+    EXPECT_EQ(rest, rocks);
     EXPECT_EQ(source.placements.size(), all - static_cast<size_t>(trees + rest));
     for (const PlacedObject& p : source.placements)
     {
@@ -222,10 +316,12 @@ TEST(Placement, ASmoothModelGetsCheaperLevelsOfItsOwnCorners)
     EXPECT_LT(half.indexCount, ball.indices.size());
     EXPECT_LT(fifth.indexCount, half.indexCount);
     // How far each level strays from the ball: some, the cheaper more, and
-    // less than the ball is across.
+    // less than the ball is across. Not how much: many of its edges cost the
+    // same to collapse, and which goes first is the standard library's to
+    // say. The cheaper level strays from half its radius to nearly all of it.
     EXPECT_GT(baked.Kind(0).error[0], 0.0f);
     EXPECT_GE(baked.Kind(0).error[1], baked.Kind(0).error[0]);
-    EXPECT_LT(baked.Kind(0).error[1], 1.0f);
+    EXPECT_LT(baked.Kind(0).error[1], 2.0f);
     for (uint32_t i = 0; i < baked.IndexCount(); ++i)
     {
         EXPECT_LT(baked.Indices()[i], ball.positions.size() / 3);
@@ -256,7 +352,17 @@ TEST(Placement, AModelThatGetsNoCheaperHasNoLevels)
     EXPECT_EQ(baked.Kind(0).submeshCount, 0u);
     EXPECT_EQ(baked.IndexCount(), 0u);
     EXPECT_EQ(baked.Range(0, 0, 0), nullptr);
-    // Nor has one whose model cannot be read, or a bake without models.
+    // Nor has one whose model cannot be read, though the reader got part of
+    // the way, or a bake without models.
+    const ModelReader unreadable = [](const std::string& guid, ModelGeometry& out)
+    {
+        Ball(guid, out);
+        return false;
+    };
+    PlacementAsset unread;
+    ASSERT_TRUE(BakePlacement(source, &unreadable, unread));
+    EXPECT_EQ(unread.Kind(0).submeshCount, 0u);
+    EXPECT_EQ(unread.IndexCount(), 0u);
     PlacementAsset plain;
     ASSERT_TRUE(BakePlacement(source, nullptr, plain));
     EXPECT_EQ(plain.Kind(0).submeshCount, 0u);
