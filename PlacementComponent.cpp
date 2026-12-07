@@ -1,6 +1,7 @@
 #include "PlacementComponent.h"
 
 #include "GroundFeet.h"
+#include "PlacementEquations.h"
 #include "deki-3d/Mesh3DBackend.h"  // NextRevision
 #include "deki-3d/MeshComponent.h"
 #include "deki-impostors/ImpostorCards.h"
@@ -25,9 +26,6 @@ namespace
 // A mid model is made to keep the whole model's outline: taken as straying
 // this share of the model's height.
 constexpr float kMidError = 0.01f;
-// How far an object's top sways at full Wind and full gust, in metres, for
-// every 10 metres of its height.
-constexpr float kSwayPerTen = 0.35f;
 // A square of objects is about this long a side, in the object's units: the
 // Terrain's squares cut into whole pieces no longer than it. Shorter squares
 // are more draws; longer ones draw far objects as finely as near ones.
@@ -102,25 +100,7 @@ constexpr bool kDrawsCards =
     false;
 #endif
 
-/// Whether the box from `low` to `high` is all off one side of the view.
-bool OutOfView(const Deki::Mat4& m, const Deki::Vector3& low, const Deki::Vector3& high)
-{
-    int off[5] = {};
-    for (int corner = 0; corner < 8; ++corner)
-    {
-        const Deki::Vector3 p((corner & 1) ? high.x : low.x, (corner & 2) ? high.y : low.y,
-                              (corner & 4) ? high.z : low.z);
-        const float x = m.m[0][0] * p.x + m.m[1][0] * p.y + m.m[2][0] * p.z + m.m[3][0];
-        const float y = m.m[0][1] * p.x + m.m[1][1] * p.y + m.m[2][1] * p.z + m.m[3][1];
-        const float w = m.m[0][3] * p.x + m.m[1][3] * p.y + m.m[2][3] * p.z + m.m[3][3];
-        off[0] += x < -w;
-        off[1] += x > w;
-        off[2] += y < -w;
-        off[3] += y > w;
-        off[4] += w <= 0.0f;
-    }
-    return off[0] == 8 || off[1] == 8 || off[2] == 8 || off[3] == 8 || off[4] == 8;
-}
+using Equations::OutOfView;
 
 }  // namespace
 
@@ -343,9 +323,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
     across = std::min(across * cut, kMostSquares);
     const auto squareOf = [&](const PlacedObject& p)
     {
-        const auto along = [&](float v)
-        { return std::clamp(static_cast<int>((v / size + 0.5f) * static_cast<float>(across)), 0, across - 1); };
-        return along(p.z) * across + along(p.x);
+        return Equations::SquareAlong(p.z, size, across) * across + Equations::SquareAlong(p.x, size, across);
     };
 
     // The objects in the order they are merged: square by square, kind by
@@ -382,13 +360,10 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
         if (terrain && sits.lean > 0.0f)
         {
             const Deki::Vector3 normal = terrain->NormalAt(p.x, p.z);
-            stands.up = (stands.up + (normal - stands.up) * std::min(sits.lean, 1.0f)).Normalized();
+            stands.up = Equations::LeanedUp(normal, sits.lean);
         }
-        const float c = std::cos(p.turn), s = std::sin(p.turn);
-        stands.right = Deki::Vector3(c, 0.0f, -s);
-        stands.right = (stands.right - stands.up * stands.right.Dot(stands.up)).Normalized();
-        stands.forward = stands.right.Cross(stands.up);
-        stands.origin = Deki::Vector3(p.x, ground - sits.sink * p.size * kind.height, p.z);
+        Equations::TurnedAxes(p.turn, stands.up, stands.right, stands.forward);
+        stands.origin = Deki::Vector3(p.x, Equations::FootHeight(ground, sits.sink, p.size, kind.height), p.z);
         return stands;
     };
 
@@ -429,7 +404,7 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                 const PlacedObject& p = placements[order[o]];
                 const PlacementKind& sits = asset.Kind(k);
                 const Standing stands = standingOf(p, kind, sits);
-                const float reach = sits.blend * p.size * kind.height;
+                const float reach = Equations::GroundReach(sits.blend, p.size, kind.height);
                 furthest = std::max(furthest, reach);
                 for (uint32_t v = 0; v < mesh.vertexCount; ++v)
                 {
@@ -647,10 +622,8 @@ bool PlacementComponent::Build(const PlacementAsset& asset)
                 // and 1 at the top, for a shader that sways it
                 // (sway.shader); an opaque material does not read its
                 // corners' alpha.
-                const float tall = model.boundsMax.y - model.boundsMin.y;
-                const float upAt = tall > 0.0f ? (at.y - model.boundsMin.y) / tall : 0.0f;
-                to.color = (to.color & 0x00FFFFFFu) |
-                           static_cast<uint32_t>(std::lround(std::min(std::max(upAt, 0.0f), 1.0f) * 255.0f)) << 24;
+                const float upAt = Equations::HeightShare(at.y, model.boundsMin.y, model.boundsMax.y);
+                to.color = (to.color & 0x00FFFFFFu) | static_cast<uint32_t>(std::lround(upAt * 255.0f)) << 24;
                 into.low = Deki::Vector3(std::min(into.low.x, to.position.x), std::min(into.low.y, to.position.y),
                                          std::min(into.low.z, to.position.z));
                 into.high = Deki::Vector3(std::max(into.high.x, to.position.x), std::max(into.high.y, to.position.y),
@@ -938,9 +911,7 @@ void PlacementComponent::SetUpMesh()
     blowing.towardX = std::cos(way);
     blowing.towardZ = std::sin(way);
     Deki3D::SceneWind(GetOwner(), blowing);
-    const Deki::Vector3 params(std::min(std::max(wind, 0.0f), 1.0f) * blowing.strength * kSwayPerTen *
-                                   std::max(tallest, 1.0f) / 10.0f,
-                               0.0f, 0.0f);
+    const Deki::Vector3 params(Equations::SwayReach(wind, blowing.strength, tallest), 0.0f, 0.0f);
     if (mesh->shaderParams != params)
     {
         mesh->shaderParams = params;
@@ -977,16 +948,13 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
     for (uint32_t s = 0; s < m_Squares.size(); ++s)
     {
         const Square& square = m_Squares[s];
-        const Deki::Vector3 nearest(std::min(std::max(view.eye.x, square.low.x), square.high.x),
-                                    std::min(std::max(view.eye.y, square.low.y), square.high.y),
-                                    std::min(std::max(view.eye.z, square.low.z), square.high.z));
-        const float away = (nearest - view.eye).Length();
+        const float away = Equations::DistanceToBox(view.eye, square.low, square.high);
         if (away > far || OutOfView(view.toClip, square.low, square.high))
         {
             continue;
         }
         // How tall its tallest object is on the screen from there.
-        const float pixels = away > 1e-3f ? square.tallest * view.pixelsAtOne / away : 1e9f;
+        const float pixels = Equations::PixelsTall(square.tallest, view.pixelsAtOne, away);
         if (view.pixelsAtOne > 0.0f && pixels < smallest)
         {
             continue;
@@ -1005,17 +973,9 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
         {
             // The cheapest level whose error is under Pixel Error from the
             // square's nearest point, where its objects are largest.
-            const float perMetre = view.pixelsAtOne / std::max(away, 1e-3f);
-            for (int cheaper = kCheaperLevels; cheaper >= 1; --cheaper)
-            {
-                if (square.error[cheaper - 1] * perMetre <= pixelError)
-                {
-                    level = cheaper;
-                    break;
-                }
-            }
+            level = Equations::CheapestLevel(square.error, kCheaperLevels, view.pixelsAtOne, away, pixelError, level);
             // Its far model once shorter than Far From.
-            if (square.hasFar && pixels < farFrom)
+            if (Equations::DrawnFar(square.hasFar, pixels, farFrom))
             {
                 level = kFarLevel;
             }
@@ -1031,7 +991,7 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
         const Square& square = m_Squares[near.square];
         // A batch whose tallest object is shorter than this is under Smallest
         // on the screen, though its square is not: rocks round a tree far off.
-        const float tooSmall = view.pixelsAtOne > 0.0f ? smallest * near.away / view.pixelsAtOne : 0.0f;
+        const float tooSmall = Equations::ShortestSeen(smallest, near.away, view.pixelsAtOne);
         const bool farOff = near.level == kFarLevel;
         if (farOff && square.hasFar)
         {
@@ -1146,12 +1106,9 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView
     for (const Feet& feet : m_Feet)
     {
         const Square& square = m_Squares[feet.square];
-        const Deki::Vector3 nearest(std::min(std::max(view.eye.x, square.low.x), square.high.x),
-                                    std::min(std::max(view.eye.y, square.low.y), square.high.y),
-                                    std::min(std::max(view.eye.z, square.low.z), square.high.z));
-        const float away = (nearest - view.eye).Length();
+        const float away = Equations::DistanceToBox(view.eye, square.low, square.high);
         if (feet.count == 0 || away > far ||
-            feet.reach * view.pixelsAtOne < std::max(smallest, kFewestFootPixels) * away ||
+            Equations::UnderPixels(feet.reach, view.pixelsAtOne, away, std::max(smallest, kFewestFootPixels)) ||
             OutOfView(view.toClip, square.low, square.high))
         {
             continue;
@@ -1161,7 +1118,7 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView
         high = Deki::Vector3(std::max(high.x, square.high.x), std::max(high.y, square.high.y),
                              std::max(high.z, square.high.z));
         seen(m_FeetSeen, feet.first, feet.count);
-        if (feet.reach * view.pixelsAtOne >= std::max(smallest, kFewestShadePixels) * away)
+        if (!Equations::UnderPixels(feet.reach, view.pixelsAtOne, away, std::max(smallest, kFewestShadePixels)))
         {
             seen(m_RingsSeen, feet.ringFirst, feet.ringCount);
         }

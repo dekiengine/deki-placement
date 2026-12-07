@@ -1,5 +1,7 @@
 #include "GroundFeet.h"
 
+#include "PlacementEquations.h"
+
 #include "deki-terrain/TerrainComponent.h"
 
 #include <deki/Object.h>
@@ -194,7 +196,7 @@ void GroundFeet::LayShade(PlaceInMesh inMesh, const void* context)
             {
                 meet.made = true;
                 meet.first = static_cast<uint32_t>(m_Corners.size());
-                const float reach = touch.wide / std::max(meet.least, kShadeSharpest);
+                const float reach = Equations::ShadeReachAtMeet(touch.wide, meet.least);
                 for (int step = 0; step < 3; ++step)
                 {
                     Deki::Vector3 place = touch.ends[e] + meet.out * (reach * kSteps[step]);

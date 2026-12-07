@@ -1,5 +1,7 @@
 #include "GroundFeet.h"
 
+#include "PlacementEquations.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -16,8 +18,7 @@ FootCorner Between(const FootCorner& a, const FootCorner& b, float level)
 {
     const FootCorner& low = a.above <= b.above ? a : b;
     const FootCorner& high = a.above <= b.above ? b : a;
-    const float span = high.above - low.above;
-    const float t = span > 1e-9f ? std::min(std::max((level - low.above) / span, 0.0f), 1.0f) : 0.0f;
+    const float t = Equations::Crossing(low.above, high.above, level);
     FootCorner made;
     made.position = low.position + (high.position - low.position) * t;
     const Deki::Vector3 normal = low.normal + (high.normal - low.normal) * t;
@@ -54,11 +55,7 @@ int Cut(const FootCorner* from, int count, float level, bool under, FootCorner* 
 
 float GroundShare(float above, float height)
 {
-    if (height <= 0.0f || above >= height)
-    {
-        return 0.0f;
-    }
-    return 1.0f - std::max(above, 0.0f) / height;
+    return Equations::GroundShare(above, height);
 }
 
 FootPieces CutFoot(const FootCorner triangle[3], float reach)
@@ -87,16 +84,7 @@ FootPieces CutFoot(const FootCorner triangle[3], float reach)
 
 float ShadeLeft(float along)
 {
-    if (along <= 0.0f)
-    {
-        return 1.0f;
-    }
-    if (along >= 1.0f)
-    {
-        return 0.0f;
-    }
-    return along < kShadeMiddle ? 1.0f + (kShadeAtMiddle - 1.0f) * along / kShadeMiddle
-                                : kShadeAtMiddle * (1.0f - along) / (1.0f - kShadeMiddle);
+    return Equations::ShadeLeft(along);
 }
 
 int CutBand(const FootCorner triangle[3], float low, float high, FootCorner out[kMostFootCorners])

@@ -2,6 +2,8 @@
 
 #include "PlacementSource.h"
 
+#include "../PlacementEquations.h"
+
 #include "deki-3d/editor/MeshSimplify.h"
 
 #include <algorithm>
@@ -13,73 +15,6 @@ namespace DekiPlacement
 
 namespace
 {
-
-/// How far `p` is from triangle `a` `b` `c` (Ericson, Real-Time Collision
-/// Detection 5.1.5).
-float DistanceToTriangle(const float* p, const float* a, const float* b, const float* c)
-{
-    const auto sub = [](const float* x, const float* y, float* out)
-    {
-        out[0] = x[0] - y[0];
-        out[1] = x[1] - y[1];
-        out[2] = x[2] - y[2];
-    };
-    const auto dot = [](const float* x, const float* y) { return x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; };
-    float ab[3], ac[3], ap[3], bp[3], cp[3];
-    sub(b, a, ab);
-    sub(c, a, ac);
-    sub(p, a, ap);
-    float closest[3];
-    const auto at = [&](float v, float w)
-    {
-        for (int i = 0; i < 3; ++i)
-        {
-            closest[i] = a[i] + ab[i] * v + ac[i] * w;
-        }
-    };
-    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
-    if (d1 <= 0.0f && d2 <= 0.0f)
-    {
-        at(0.0f, 0.0f);
-    }
-    else
-    {
-        sub(p, b, bp);
-        const float d3 = dot(ab, bp), d4 = dot(ac, bp);
-        sub(p, c, cp);
-        const float d5 = dot(ab, cp), d6 = dot(ac, cp);
-        const float vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
-        if (d3 >= 0.0f && d4 <= d3)
-        {
-            at(1.0f, 0.0f);
-        }
-        else if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f)
-        {
-            at(d1 / (d1 - d3), 0.0f);
-        }
-        else if (d6 >= 0.0f && d5 <= d6)
-        {
-            at(0.0f, 1.0f);
-        }
-        else if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f)
-        {
-            at(0.0f, d2 / (d2 - d6));
-        }
-        else if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f)
-        {
-            const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-            at(1.0f - w, w);
-        }
-        else
-        {
-            const float denom = 1.0f / (va + vb + vc);
-            at(vb * denom, vc * denom);
-        }
-    }
-    float off[3];
-    sub(p, closest, off);
-    return std::sqrt(dot(off, off));
-}
 
 /// How far a cheaper level strays from the whole model: the farthest any
 /// corner of the whole model's triangles lies from the level's surface.
@@ -104,7 +39,7 @@ float LevelError(const std::vector<float>& positions, const std::vector<Deki3D::
         float nearest = 1e30f;
         for (const Deki3D::SimplifyTriangle& triangle : level)
         {
-            nearest = std::min(nearest, DistanceToTriangle(&positions[v * 3], &positions[triangle.v[0] * 3],
+            nearest = std::min(nearest, Equations::DistanceToTriangle(&positions[v * 3], &positions[triangle.v[0] * 3],
                                                            &positions[triangle.v[1] * 3],
                                                            &positions[triangle.v[2] * 3]));
             if (nearest <= worst)
@@ -335,11 +270,7 @@ bool DecodePlacementSource(const uint8_t* data, size_t size, PlacementSource& ou
 
 float PlacementChance::Next()
 {
-    // xorshift32
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    return static_cast<float>(state & 0xFFFFFFu) / static_cast<float>(0xFFFFFF);
+    return Equations::NextChance(state);
 }
 
 int PlaceInDisc(PlacementSource& source, int kind, float x, float z, float radius, int tries, float extent,
@@ -354,20 +285,19 @@ int PlaceInDisc(PlacementSource& source, int kind, float x, float z, float radiu
         chance.state = 1;
     }
     const PlacementSourceKind& laid = source.kinds[static_cast<size_t>(kind)];
-    const float half = extent * 0.5f;
     int placed = 0;
     for (int t = 0; t < tries; ++t)
     {
         // Evenly over the disc.
-        const float angle = chance.Next() * 6.2831853f;
-        const float out = std::sqrt(chance.Next()) * radius;
+        const float around = chance.Next();
+        const Equations::DiscPlace at = Equations::InDisc(x, z, radius, around, chance.Next());
         PlacedObject p;
-        p.x = x + std::cos(angle) * out;
-        p.z = z + std::sin(angle) * out;
-        p.turn = laid.randomTurn ? chance.Next() * 6.2831853f : 0.0f;
-        p.size = laid.sizeMin + (laid.sizeMax - laid.sizeMin) * chance.Next();
+        p.x = at.x;
+        p.z = at.z;
+        p.turn = laid.randomTurn ? Equations::TurnOf(chance.Next()) : 0.0f;
+        p.size = Equations::SizeOf(laid.sizeMin, laid.sizeMax, chance.Next());
         p.kind = static_cast<uint16_t>(kind);
-        if (extent > 0.0f && (std::fabs(p.x) > half || std::fabs(p.z) > half))
+        if (Equations::OffGround(p.x, p.z, extent))
         {
             continue;
         }
@@ -375,9 +305,8 @@ int PlaceInDisc(PlacementSource& source, int kind, float x, float z, float radiu
         for (const PlacedObject& other : source.placements)
         {
             // Two of a kind keep the kind's spacing; two kinds, half of each.
-            const float least = (laid.spacing + source.kinds[other.kind].spacing) * 0.5f;
-            const float dx = other.x - p.x, dz = other.z - p.z;
-            if (dx * dx + dz * dz < least * least)
+            const float least = Equations::LeastRoom(laid.spacing, source.kinds[other.kind].spacing);
+            if (Equations::Nearer(other.x - p.x, other.z - p.z, least))
             {
                 room = false;
                 break;
@@ -397,10 +326,7 @@ int RemoveInDisc(PlacementSource& source, float x, float z, float radius, int ki
     const size_t before = source.placements.size();
     std::erase_if(source.placements,
                   [&](const PlacedObject& p)
-                  {
-                      const float dx = p.x - x, dz = p.z - z;
-                      return (kind < 0 || p.kind == kind) && dx * dx + dz * dz <= radius * radius;
-                  });
+                  { return (kind < 0 || p.kind == kind) && Equations::InsideDisc(p.x - x, p.z - z, radius); });
     return static_cast<int>(before - source.placements.size());
 }
 
