@@ -931,10 +931,10 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMesh()
     return Refresh() ? &m_Mesh : nullptr;
 }
 
-const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView& view, float pixelsAcross)
+const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView& view,
+                                                          [[maybe_unused]] float pixelsAcross)
 {
     DEKI_PROFILE_SCOPE_C("rendering", "Placement levels of detail");
-    (void)pixelsAcross;
     if (!Refresh())
     {
         return nullptr;
@@ -1069,10 +1069,10 @@ const Deki3D::Mesh3D* PlacementComponent::ProvideMeshSeen(const Deki3D::MeshView
     return &m_SeenMesh;
 }
 
-const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView& view, float pixelsAcross,
+const Deki3D::Mesh3D* PlacementComponent::ProvideLaidOver(const Deki3D::MeshView& view,
+                                                          [[maybe_unused]] float pixelsAcross,
                                                           const Deki3D::Material3D*& outMaterials, uint16_t& outCount)
 {
-    (void)pixelsAcross;
     outMaterials = nullptr;
     outCount = 0;
     if (!Refresh() || m_Feet.empty() || view.pixelsAtOne <= 0.0f)

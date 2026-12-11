@@ -83,10 +83,10 @@ struct Stance
 GroundBlendComponent::GroundBlendComponent() = default;
 GroundBlendComponent::~GroundBlendComponent() = default;
 
-const Deki3D::Mesh3D* GroundBlendComponent::ProvideLaidOver(const Deki3D::MeshView& view, float pixelsAcross,
-                                                            const Deki3D::Material3D*& outMaterials, uint16_t& outCount)
+const Deki3D::Mesh3D* GroundBlendComponent::ProvideLaidOver([[maybe_unused]] const Deki3D::MeshView& view,
+                                                            float pixelsAcross, const Deki3D::Material3D*& outMaterials,
+                                                            uint16_t& outCount)
 {
-    (void)view;
     outMaterials = nullptr;
     outCount = 0;
     const Deki::Object* owner = GetOwner();

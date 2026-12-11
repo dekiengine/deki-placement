@@ -12,7 +12,7 @@ static bool s_PlacementRegistered = false;
 
 extern "C"
 {
-    DEKI_PLACEMENT_API int DekiPlacementEnsureRegistered(void)
+    DEKI_PLACEMENT_API int DekiPlacementEnsureRegistered()
     {
         if (s_PlacementRegistered)
         {
@@ -23,11 +23,11 @@ extern "C"
         return ::DekiPlacementGetAutoComponentCount();
     }
 
-    DEKI_PLUGIN_API const char* DekiPluginGetName(void)
+    DEKI_PLUGIN_API const char* DekiPluginGetName()
     {
         return "Deki Placement Package";
     }
-    DEKI_PLUGIN_API const char* DekiPluginGetVersion(void)
+    DEKI_PLUGIN_API const char* DekiPluginGetVersion()
     {
 #ifdef DEKI_PACKAGE_VERSION
         return DEKI_PACKAGE_VERSION;
@@ -35,15 +35,15 @@ extern "C"
         return "0.0.0-dev";
 #endif
     }
-    DEKI_PLUGIN_API int DekiPluginInit(void)
+    DEKI_PLUGIN_API int DekiPluginInit()
     {
         return 0;
     }
-    DEKI_PLUGIN_API void DekiPluginShutdown(void)
+    DEKI_PLUGIN_API void DekiPluginShutdown()
     {
         s_PlacementRegistered = false;
     }
-    DEKI_PLUGIN_API int DekiPluginGetComponentCount(void)
+    DEKI_PLUGIN_API int DekiPluginGetComponentCount()
     {
         return ::DekiPlacementGetAutoComponentCount();
     }
@@ -51,7 +51,7 @@ extern "C"
     {
         return ::DekiPlacementGetAutoComponentMeta(index);
     }
-    DEKI_PLUGIN_API void DekiPluginRegisterComponents(void)
+    DEKI_PLUGIN_API void DekiPluginRegisterComponents()
     {
         DekiPlacementEnsureRegistered();
     }

@@ -8,6 +8,8 @@
 
 #include <deki/assets/AssetManager.h>
 
+#include <memory>
+
 namespace DekiPlacement
 {
 
@@ -22,22 +24,20 @@ void DekiPlacementRegisterAssetLoader()
 
     auto loader = [](const char* path) -> void*
     {
-        auto* placement = new PlacementAsset();
+        auto placement = std::make_unique<PlacementAsset>();
         if (placement->LoadFromFile(path))
         {
-            return placement;
+            return placement.release();
         }
-        delete placement;
         return nullptr;
     };
     auto memLoader = [](const uint8_t* data, size_t size) -> void*
     {
-        auto* placement = new PlacementAsset();
+        auto placement = std::make_unique<PlacementAsset>();
         if (placement->LoadFromMemory(data, size))
         {
-            return placement;
+            return placement.release();
         }
-        delete placement;
         return nullptr;
     };
     auto unloader = [](void* asset) { delete static_cast<PlacementAsset*>(asset); };
