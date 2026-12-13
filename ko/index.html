@@ -48,7 +48,7 @@ window.addEventListener('load', function () {
 <body>
 <div class="deki-bar">
   <a class="deki-brand" href="https://dekiengine.com/ko/" aria-label="Deki">
-    <!-- The Deki icon and wordmark, as on the site (hugo-dekiengine/layouts/partials/deki-logo.html),
+    <!-- The Deki icon and wordmark, as on the site (deki-web/layouts/partials/deki-logo.html),
          from deki-brand's icon/deki-icon.svg and logo/deki-wordmark-on-dark.svg. It stays still:
          every link here loads a whole page. -->
     <svg class="deki-icon" aria-hidden="true" focusable="false" viewBox="6 4 94 94"><g><path d="M20 16 L44 34 L68 34 L92 16 L92 94 L20 94 Z M14 10 L38 28 L44 34 L20 16 Z M38 28 L62 28 L68 34 L44 34 Z M62 28 L86 10 L92 16 L68 34 Z M92 16 L92 94 L86 88 L86 10 Z M92 94 L20 94 L14 88 L86 88 Z M14 88 L14 10 L20 16 L20 94 Z" fill="#2B85C4" stroke="#2B85C4" stroke-width="6" stroke-linejoin="round"/><path d="M14 10 L38 28 H62 L86 10 V88 H14 Z" fill="#3BC3FF" stroke="#3BC3FF" stroke-width="6" stroke-linejoin="round"/><path d="M26 40 H74 Q78 40 78 44 V72 Q78 76 74 76 H26 Q22 76 22 72 V44 Q22 40 26 40 Z" fill="#0A0B0D"/><path d="M34 48 h8 v16 h-8 Z M58 48 h8 v16 h-8 Z" fill="#3BC3FF" fill-rule="evenodd"/></g></svg>
@@ -84,7 +84,7 @@ window.addEventListener('load', function () {
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">deki-placement<span id="projectnumber">&#160;0.50.1</span>
+   <div id="projectname">deki-placement<span id="projectnumber">&#160;0.60.0</span>
    </div>
    <div id="projectbrief">Deki 패키지 레퍼런스</div>
   </td>
@@ -138,8 +138,8 @@ document.addEventListener('DOMContentLoaded',() => { initNavTree('index.html',''
 </div><!--header-->
 <div class="contents">
 <div class="textblock"><p><a class="anchor" id="mainpage"></a></p>
-<p>Models laid over the Terrain with a brush, drawn in batches with levels of detail, far models and impostors</p>
-<p>저장소: <a href="https://github.com/dekiengine/deki-placement">github.com/dekiengine/deki-placement</a> · 최신 릴리스: 0.50.0 · 엔진 0.50.0 이상 필요 · 의존: <a href="https://dekiengine.github.io/deki-rendering/ko/">deki-rendering</a>, <a href="https://dekiengine.github.io/deki-2d/ko/">deki-2d</a>, <a href="https://dekiengine.github.io/deki-3d/ko/">deki-3d</a>, <a href="https://dekiengine.github.io/deki-terrain/ko/">deki-terrain</a>, <a href="https://dekiengine.github.io/deki-impostors/ko/">deki-impostors</a></p>
+<p>브러시로 Terrain 위에 배치하는 모델입니다. LOD와 함께 묶어서 그리고, 먼 모델은 임포스터로 그리며, 밑동은 땅에 섞어 넣습니다.</p>
+<p>저장소: <a href="https://github.com/dekiengine/deki-placement">github.com/dekiengine/deki-placement</a> · 최신 릴리스: 0.60.0 · 엔진 0.50.0 이상 필요 · 의존: <a href="https://dekiengine.github.io/deki-rendering/ko/">deki-rendering</a>, <a href="https://dekiengine.github.io/deki-2d/ko/">deki-2d</a>, <a href="https://dekiengine.github.io/deki-3d/ko/">deki-3d</a>, <a href="https://dekiengine.github.io/deki-terrain/ko/">deki-terrain</a>, <a href="https://dekiengine.github.io/deki-impostors/ko/">deki-impostors</a></p>
 <p><span class="tt">DekiEditor --packages-add deki-placement &lt;project&gt;</span> 또는 패키지 관리자로 설치합니다. 엔진 자체의 컴포넌트와 C++ API는 <a href="https://dekiengine.github.io/docs/ko/">Deki 문서</a>에 있습니다.</p>
 <p>에디터에는 <b>Placement</b>(으)로 표시됩니다.</p>
 <h1 class="doxsection"><a class="anchor" id="components"></a>
@@ -205,8 +205,15 @@ PlacementComponent</h2>
 변경 내역</h1>
 <p>변경 내역은 영어로 되어 있습니다.</p>
 <h2 class="doxsection"><a class="anchor" id="autotoc_md0"></a>
-0.50.0</h2>
+0.60.0</h2>
 <h2 class="doxsection"><a class="anchor" id="autotoc_md1"></a>
+Changed</h2>
+<ul>
+<li>Code moved off C idioms, with no change in behaviour: <span class="tt">[[maybe_unused]]</span> in place of <span class="tt">(void)x</span>, <span class="tt">()</span> in place of <span class="tt">(void)</span> in parameter lists, <span class="tt">std::unique_ptr</span> in place of <span class="tt">delete</span> on each error path.</li>
+</ul>
+<h2 class="doxsection"><a class="anchor" id="autotoc_md2"></a>
+0.50.0</h2>
+<h2 class="doxsection"><a class="anchor" id="autotoc_md3"></a>
 Changed</h2>
 <ul>
 <li><b>Far shadows from the far look</b>: into the sun's far map (deki-3d) each square casts with its far impostor, or its far model where it has none, so a forest far off shades the ground without drawing its whole trees. Its objects stand on the ground (<span class="tt">Mesh3D::standsOnGround</span>): drawn nearer the sun by the far map's wider bias, so a far tree is not lifted out of its own shadow.</li>
@@ -214,14 +221,14 @@ Changed</h2>
 <li><b>Levels of detail by how far they stray, not by size</b>: a square of objects is drawn at the cheapest level whose outline strays from the whole model by no more than <b>Pixel Error</b> pixels (a new setting, 1 by default), from its nearest point. It was drawn at half the triangles once its tallest object was under 200 pixels tall, so on a 480-pixel screen a tree changed shape about 20 metres away, as large as half the screen. The bake measures each level's error (the farthest corner of the model from the level's surface; <span class="tt">placement_info</span>'s <span class="tt">levelErrors</span>), so baked placements are made again (format 4). A far model still takes over below 70 pixels.</li>
 <li><b>Renamed from deki-scatter to deki-placement</b>: the package, its component (Placement, was Scatter), its files (<span class="tt">.placement</span> in <span class="tt">assets/placements</span>, were <span class="tt">.scatter</span> in <span class="tt">assets/scatters</span>), the brush in the Terrain's Brushes row (Place, was Objects) and its tools (<span class="tt">placement_create</span>, <span class="tt">placement_paint</span>, <span class="tt">placement_info</span>, were <span class="tt">scatter_create</span>, <span class="tt">scatter_place</span>, <span class="tt">scatter_info</span>). A scene saved with the old component and its <span class="tt">scatter</span> property loads as before and is saved under the new names. A <span class="tt">.scatter</span> file is renamed to <span class="tt">.placement</span> by hand (or with the editor's move), keeping its <span class="tt">.data</span> beside it.</li>
 </ul>
-<h2 class="doxsection"><a class="anchor" id="autotoc_md2"></a>
+<h2 class="doxsection"><a class="anchor" id="autotoc_md4"></a>
 Fixed</h2>
 <ul>
 <li><b>No longer runs the RG40XX H out of memory looking over a forest</b>: the far models' and impostors' corners go after every whole and mid model's, square by square. Laid among the whole models', a draw of far squares spanned most of the corners, and a Mali GPU keeps room for every corner in a draw's span: up to 470 MB of the handheld's 1 GB, and the game was stopped looking north in the Sky scene. It now holds 199 MB all round.</li>
 <li><b>Far and mid models in a build</b>: a build shipped each kind's model but not its far and mid models, so a game drew every object whole at any distance (far trees swayed). On the RG40XX H the trees of a meadow view went from 26 to 10.5 ms, 187k to 52k triangles.</li>
 <li><b>Trees sway smoothly as the wind turns</b>: the gusts roll across the ground with the air (deki-3d's <span class="tt">uWind</span>) from waves fixed to it. Laid along the wind, they turned with it about the world's middle, and far from it a whole forest jumped.</li>
 </ul>
-<h2 class="doxsection"><a class="anchor" id="autotoc_md3"></a>
+<h2 class="doxsection"><a class="anchor" id="autotoc_md5"></a>
 Added</h2>
 <ul>
 <li><b>Ground Blend</b>: the foot of a model is drawn as the ground it stands in, so it grows out of the grass or the sand instead of ending in a line. The ground's own layers lie on the foot as they do on the ground round it, folded up the model from where it meets the ground and lit as the model is, and fade out a little way up. Where the two meet is shaded, darkest in the crease and fading out wide and soft (ambient occlusion): a ring of plain dark triangles on the ground round the foot, and the model's own base again a little way up, no texture and no light. <b>Blend</b> on a kind (a share of its height; placement_paint's <span class="tt">blend</span>) does it for objects laid with the brush, and the new <b>Ground Blend</b> component for a model or a primitive beside its Mesh, with a Height in metres. The feet are cut out once when the scene loads, as a small mesh of their own laid over the models (deki-3d's <span class="tt">ProvideLaidOver</span>) and drawn with the Terrain's own material (<span class="tt">GroundCoat</span>): the models are drawn as ever, and a GPU draws a foot's pixels a second time as the ground's. Feet under two pixels high, or under Smallest, are left out. A kind with Blend does not sway in the Wind. Placements and their bakes are format 5 and 6; older ones load with no blend.</li>
@@ -236,7 +243,7 @@ Added</h2>
 </ul>
 <p>이전 릴리스: <a href="https://github.com/dekiengine/deki-placement/blob/master/CHANGELOG.md">CHANGELOG.md</a></p>
 <hr  />
-<p>패키지의 리플렉션 데이터에서 생성했습니다(엔진 0.50.1). 속성 이름은 씬 파일에서 쓰는 키입니다. 이름을 바꿔도 별칭이 유지됩니다(<a href="https://github.com/dekiengine/deki-editor/blob/master/COMPATIBILITY.md">호환성</a>). </p>
+<p>패키지의 리플렉션 데이터에서 생성했습니다(엔진 0.60.0). 속성 이름은 씬 파일에서 쓰는 키입니다. 이름을 바꿔도 별칭이 유지됩니다(<a href="https://github.com/dekiengine/deki-editor/blob/master/COMPATIBILITY.md">호환성</a>). </p>
 </div></div><!-- PageDoc -->
 <a href="doxygen_crawl.html"></a>
 </div><!-- contents -->
